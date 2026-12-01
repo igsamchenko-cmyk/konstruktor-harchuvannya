@@ -40,6 +40,7 @@ async function main(){
     await pro.locator('#fAge').fill('30');
     await pro.locator('#fAge').blur();
     assert(await pro.locator('#btnGenWeek').isEnabled());
+    await pro.locator('#exclBlock > summary').click();
     await pro.locator('[data-set="fish"]').click();
 
     const snack = pro.locator('.product-select-btn[data-cat="snackProtein"]').first();
