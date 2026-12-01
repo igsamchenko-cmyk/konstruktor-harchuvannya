@@ -217,7 +217,10 @@ assert.equal(a.state.settings.sodiumContext,'standard','invalid sodium context m
 reset();
 a.state.profile.age = 14;
 a.sanitizeProfile();
-assert.equal(a.state.profile.age, 18, 'adult-only age floor');
+assert.equal(a.state.profile.age, 14, 'underage input is preserved');
+a.calcTargets();
+a.calcTargets();
+assert.equal(a.safeGenWeek(false),false,'repeated target calculation keeps generation blocked');
 assert(a.medicalSafety().blocked, 'an imported under-18 profile remains blocked after normalization');
 a.state.profile.age = 30;
 a.sanitizeProfile();
@@ -545,6 +548,39 @@ const profiles = [
   {sex:'f',age:31,height:170,weight:68,goal:'gain',diet:'vegetarian'},
   {sex:'f',age:29,height:166,weight:64,goal:'maintain',diet:'vegan'}
 ];
+reset();
+a.state.profile.diet='vegan';
+assert(!a.pool('fat',false).some(p=>p.i==='f27'),'vegan generation excludes dairy butter');
+a.state.profile.diet='omnivore';
+a.setPresetState('gluten',true);
+assert(!a.selectList('protein').some(p=>p.i==='m15'),'semolina recipe is excluded from manual selection');
+a.setPresetState('fish',true);
+a.genWeek();
+const manualSnack=a.state.days[0][1][0];
+assert(a.selectList('snackProtein').some(p=>p.i==='p01'));
+manualSnack.prodId='p01';
+manualSnack.customG=97;
+assert.equal(a.calcDay(0).meals[1].items[0].p.i,'p01');
+assert.equal(a.calcDay(0).meals[1].items[0].g,97);
+assert(a.calcDay(0).qualityCoverage.rows>0);
+
+const compactProgram={v:5,m:'c',p:{age:30},s:{excluded:[...a.excludedSet()]},d:a.state.days};
+a.applyPortableState(compactProgram,{compact:true,fromLink:true});
+assert(a.excludedSet().has('p09'),'client links restore effective exclusions');
+assert(!a.applyClientSwap(1,0,'p09'),'client swaps respect explicit exclusions');
+assert.equal(a.calcDay(0).meals[1].items[0].p.i,'p01');
+a.applyPortableState({...compactProgram,v:4,s:{}},{compact:true,fromLink:true});
+assert.equal(a.state.ui.swapsDisabled,true,'older client links have no substitution controls');
+assert(!a.applyClientSwap(1,0,'p02'));
+assert.throws(()=>a.applyPortableState({...compactProgram,s:{}},{compact:true}),/виключень/);
+
+a.applyPortableState({v:1,profile:{name:'Legacy profile'},settings:{excluded:['p09'],deficit:25}});
+assert(a.excludedSet().has('p09'),'old JSON preserves explicit product exclusions');
+assert.throws(()=>a.applyPortableState({v:2,example:1}),/формат/);
+assert.throws(()=>a.applyPortableState({v:2,profile:{age:30},settings:{},days:[[]]}),/сім днів/);
+assert.equal(a.state.profile.name,'Legacy profile','failed imports leave the open program intact');
+assert(a.excludedSet().has('p09'),'failed imports leave exclusions intact');
+
 /* Keep the long simulation reproducible even when focused tests above add generators. */
 vm.runInContext('__seed=123456789', context);
 const weeksPerProfile = Math.max(1, +(process.env.NUTRI_TEST_WEEKS || 10));

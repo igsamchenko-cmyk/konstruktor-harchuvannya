@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Preserve effective exclusions in client links and disable swaps on older links.
+- Keep underage and invalid ages visible and block automated generation while the age is outside the supported range.
+- Align manual selection with calculation, shopping and printing. Store built-in exclusion tags on food records.
+- Validate imported programs before replacing the open profile and preserve legacy exclusions.
+- Report portions with estimated quality values and document the first source-verified entries.
+- Cover the full client flow in Chromium, including PDF generation.
+
 ### Security
 
 - Closed DOM XSS through imported meal times: all time labels are bounded, normalized, and escaped in the app and print view.

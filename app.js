@@ -63,18 +63,8 @@ function rawBounds(p){
 }
 
 /* ============ ВИКЛЮЧЕННЯ: НАБОРИ ПРЕСЕТІВ ============ */
-const PRESETS = {
-  fish: ['p09','p10','p11','p12','p13','p14','p15','p23','p24','p29','p38','m17'],
-  vegetarian: ['p01','p02','p03','p04','p05','p07','p09','p10','p11','p12','p13','p14','p15',
-    'p08','p23','p24','p29','p30','p31','p32','p33','p34','p35','p36','p37','p38',
-    'm01','m07','m09','m10','m11','m12','m17','m18'],
-  lactose: ['d01','d02','d03','d04','d05','d06','d08','d09','d10','d13','d14','d15','d16','d17','p20','p21','p39',
-    'f03','f13','f23','f24','f25','f26','f27','s02','s09','s11','s16','s17','s24','s25','s26','s27','s28','s29','s30','s31','s32','s35','s36',
-    's37','s38','s39','s40','s41','s42','s44','s45','s46','s48','s49','s60','s61','m04','m08','m14','m15'],
-  gluten: ['c04','c05','c08','c09','c10','c13','c14','c15','c20','c22','c23','c25','c26','c27','c30',
-    's08','s10','s13','s20','s21','s22','s23','s25','s26','s27','s28','s29','s30','s31','s32','s35','s36',
-    's39','s40','s43','s48','m03','m04','m05','m06','m14','m18']
-};
+const PRESETS = Object.fromEntries(['fish','vegetarian','lactose','gluten'].map(tag =>
+  [tag,PRODUCTS.filter(p=>p.excludes?.includes(tag)).map(p=>p.i)]));
 
 /* Пресети, ручні виключення та точкові повернення зберігаються окремо.
    Інакше перетини наборів (наприклад, «вегетаріанське» містить увесь набір
@@ -179,7 +169,7 @@ const DEFAULT_STATE = () => ({
   weights:[],       /* [{d:'2026-08-19', w:70.5, waist:82|null}] */
   checkins:[]       /* [{d:'2026-08-25', adherence:90, hunger:3, energy:3, performance:3}] */
 });
-const state = DEFAULT_STATE();
+let state = DEFAULT_STATE();
 
 const TRAINING_PROMO_COPY = {
   loss:{
@@ -345,6 +335,9 @@ function importProfile(raw){
 }
 function importSettings(raw){
   if(!raw || typeof raw!=='object' || Array.isArray(raw)) return;
+  if(raw.lossRate==null && raw.deficit!=null) state.settings.lossRate=null;
+  if(raw.gainRate==null && raw.surplus!=null) state.settings.gainRate=null;
+  if(!['activePresets','manualExcluded','includedOverrides'].every(key=>Array.isArray(raw[key]))) state.settings.activePresets=null;
   for(const key of ['lossRate','gainRate','deficit','surplus','proteinPerKg','fatPct','meals','sweetPct',
     'excluded','activePresets','manualExcluded','includedOverrides','weekMode','foodVolume','sodiumContext','times'])
     if(Object.prototype.hasOwnProperty.call(raw,key)) state.settings[key]=raw[key];
@@ -357,39 +350,100 @@ function sanitizeDone(raw){
   return out;
 }
 function sanitizeDays(raw){
-  if(!Array.isArray(raw) || raw.length!==7) return [];
-  return raw.map(day=>Array.isArray(day) ? day.slice(0,6).map(meal=>Array.isArray(meal)
-    ? meal.slice(0,12).filter(c=>c && typeof c==='object').map(c=>({
-        mealId:plainText(c.mealId,4), prodId:plainText(c.prodId,48),
+  if(raw==null || (Array.isArray(raw) && raw.length===0)) return [];
+  const plan=getPlan();
+  if(!Array.isArray(raw) || raw.length!==7) throw new Error('Очікується меню на сім днів.');
+  return raw.map(day=>{
+    if(!Array.isArray(day) || day.length!==plan.length) throw new Error('Кількість прийомів не відповідає налаштуванням.');
+    return day.map((meal,mi)=>{
+      const {id}=plan[mi];
+      if(!Array.isArray(meal) || meal.length!==MEAL_COMPS[id].length ||
+        meal.some(c=>!isRecord(c) || c.mealId!==id || typeof c.prodId!=='string' || !/^[A-Za-z0-9_-]{1,48}$/.test(c.prodId)))
+        throw new Error('Є пошкоджений прийом їжі.');
+      return meal.map(c=>({
+        mealId:id, prodId:c.prodId,
         customG:c.customG==null?null:Math.round(clampNum(c.customG,0,900,0))
-      })) : []) : []);
+      }));
+    });
+  });
+}
+function isRecord(value){
+  return value!==null && typeof value==='object' && !Array.isArray(value);
 }
 function applyPortableState(data,{compact=false,fromLink=false}={}){
-  if(!data || typeof data!=='object' || Array.isArray(data)) throw new Error('Некоректний формат даних');
-  removeCustomProducts();
-  Object.assign(state,DEFAULT_STATE());
-  const custom = compact ? data.c : data.customProducts;
-  if(Array.isArray(custom)) for(const cp of custom.slice(0,250)) addCustomProduct(cp);
-  importProfile(compact ? data.p : data.profile);
-  importSettings(compact ? data.s : data.settings);
-  state.note = plainText(compact ? data.n : data.note,500);
-  state.days = sanitizeDays(compact ? data.d : data.days);
-  if(!compact){
-    state.weights = Array.isArray(data.weights) ? data.weights.slice(0,2000) : [];
-    state.checkins = Array.isArray(data.checkins) ? data.checkins.slice(0,500) : [];
-    state.done = sanitizeDone(data.done);
-    state.activeDay = Math.round(clampNum(data.activeDay,0,6,0));
-    if(data.ui && typeof data.ui==='object'){
-      state.ui.mode = data.ui.mode==='client'?'client':'pro';
-      state.ui.locked = false;
+  const profile=compact ? data?.p : data?.profile;
+  const settings=compact ? data?.s : data?.settings;
+  const version=data?.v;
+  if(!isRecord(profile) || !Object.keys(profile).some(key=>['name','sex','age','height','weight','goal'].includes(key)) || !isRecord(settings) ||
+    (compact ? (![4,5].includes(version) || !['c','p'].includes(data.m)) : (version!=null && ![1,2].includes(version))))
+    throw new Error('Непідтримуваний формат програми харчування.');
+  const clientLink=compact && data.m==='c';
+  const legacyClientLink=clientLink && version===4;
+  if(clientLink && !legacyClientLink && (!Array.isArray(settings.excluded) || settings.excluded.length>500 ||
+    settings.excluded.some(id=>typeof id!=='string' || !/^[A-Za-z0-9_-]{1,48}$/.test(id))))
+    throw new Error('У клієнтському посиланні відсутній список виключень.');
+
+  const previous=state;
+  state=DEFAULT_STATE();
+  let customProducts;
+  let restored;
+  try{
+    importProfile(profile);
+    importSettings(settings);
+    if(clientLink && !legacyClientLink){
+      state.settings.activePresets=[];
+      state.settings.manualExcluded=settings.excluded;
+      state.settings.includedOverrides=[];
     }
-  }else if(data.m==='c'){
-    state.ui.mode='client';
-    state.ui.locked=true;
+    state.note=plainText(compact ? data.n : data.note,500);
+    if(!compact){
+      state.weights=Array.isArray(data.weights) ? data.weights.slice(0,2000) : [];
+      state.checkins=Array.isArray(data.checkins) ? data.checkins.slice(0,500) : [];
+      state.done=sanitizeDone(data.done);
+      state.activeDay=Math.round(clampNum(data.activeDay,0,6,0));
+      if(isRecord(data.ui)){
+        state.ui.mode=data.ui.mode==='client'?'client':'pro';
+        state.ui.swapsDisabled=data.ui.swapsDisabled===true;
+      }
+    }else if(clientLink){
+      state.ui={mode:'client',locked:true,swapsDisabled:legacyClientLink};
+    }
+    sanitizeProfile();
+    migrateSettings();
+    const rawDays=compact ? data.d : data.days;
+    state.days=sanitizeDays(rawDays);
+    if(clientLink && (!state.days.length || medicalSafety().blocked))
+      throw new Error('Структура меню не відповідає налаштуванням програми.');
+
+    const rawProducts=compact ? data.c : data.customProducts;
+    const products=new Map(PRODUCTS.filter(p=>!p.custom).map(p=>[p.i,p]));
+    customProducts=[];
+    if(Array.isArray(rawProducts)) for(const entry of rawProducts.slice(0,250)){
+      const product=sanitizeCustomProduct(entry);
+      if(!product || products.has(product.i)) continue;
+      customProducts.push(product);
+      products.set(product.i,product);
+    }
+    if(clientLink) for(const day of state.days) for(const [mi,meal] of day.entries()){
+      const templates=MEAL_COMPS[getPlan()[mi].id];
+      for(const [ci,component] of meal.entries()){
+        const product=products.get(component.prodId);
+        if(product && productFitsSlot(product,templates[ci].cat)) continue;
+        throw new Error('Оновіть клієнтське посилання: меню містить недоступний продукт.');
+      }
+    }
+    restored=state;
+  }finally{
+    state=previous;
+    clearExclusionCache();
   }
-  migrateSettings();
-  sanitizeProfile();
-  if(!repairLoadedDays()) state.days=[];
+  removeCustomProducts();
+  for(const product of customProducts){
+    PRODUCTS.push(product);
+    PRODUCT_BY_ID.set(product.i,product);
+  }
+  Object.assign(state,restored);
+  fixExcludedInDays();
   importedFromLink=fromLink;
   return true;
 }
@@ -397,9 +451,9 @@ function sanitizeProfile(){
   const pr = state.profile;
   pr.name = plainText(pr.name,60);
   pr.sex = pr.sex==='m' ? 'm' : 'f';
-  const rawAge = +String(pr.age ?? '').replace(',', '.');
-  pr.ageRestricted = isFinite(rawAge) && rawAge<18;
-  pr.age = Math.round(clampNum(pr.age, 18, 90, 30));
+  pr.age=typeof pr.age==='number' || (typeof pr.age==='string' && pr.age.trim()) ? Number(pr.age) : null;
+  if(!Number.isInteger(pr.age) || pr.age<0) pr.age=null;
+  pr.ageRestricted=pr.age!==null && pr.age<18;
   pr.height = Math.round(clampNum(pr.height, 120, 220, 168));
   pr.weight = Math.round(clampNum(pr.weight, 35, 250, 70)*10)/10;
   pr.waist = pr.waist == null || pr.waist==='' ? null : Math.round(clampNum(pr.waist, 50, 200, 0)*10)/10;
@@ -413,13 +467,12 @@ function sanitizeProfile(){
   pr.health = Object.fromEntries(['pregnancy','kidney','eatingDisorder','bariatric','diabetes','glp1'].map(key=>[key,health[key]===true]));
   return pr;
 }
-const VEGAN_DENY = new Set(['f03','f13','f22','f23','f24','f25','f26']);
 function dietAllows(p){
   const diet = state.profile.diet || 'omnivore';
   if(diet==='omnivore') return !p.veganOnly;
   if(p.custom) return p.diet===diet || (diet==='vegetarian' && p.diet==='vegan');
   if(diet==='vegetarian') return !p.veganOnly && !PRESETS.vegetarian.includes(p.i);
-  if(p.dish || p.c==='dairy' || VEGAN_DENY.has(p.i)) return false;
+  if(p.dish || p.c==='dairy' || p.excludes?.some(tag=>['lactose','vegetarian','nonVegan'].includes(tag))) return false;
   if(p.c==='protein') return !!p.vegan;
   if(p.c==='sweet') return !!p.vegan;
   return true;
@@ -441,6 +494,10 @@ function manualCategoryMatches(p, cat){
   return categoryMatches(p,cat);
 }
 const POOL_FALLBACK = {sweet:['fruit'], snackProtein:['protein']};
+function productFitsSlot(product,cat){
+  return !activeExcludedSet().has(product.i) && dietAllows(product) &&
+    (manualCategoryMatches(product,cat) || (POOL_FALLBACK[cat]||[]).some(fallback=>categoryMatches(product,fallback)));
+}
 const pool = (cat, brkOnly) => {
   const ex = activeExcludedSet();
   const base = c => PRODUCTS.filter(p=>categoryMatches(p,c) && !p.season && !p.dish && !p.manualOnly
@@ -453,12 +510,9 @@ const pool = (cat, brkOnly) => {
 const rnd = arr => arr[Math.floor(Math.random()*arr.length)];
 /* список для випадаючого меню: без приправ, страви — окремою групою */
 function selectList(cat, keepId){
-  const ex = activeExcludedSet();
-  const direct = PRODUCTS.filter(p=>manualCategoryMatches(p,cat) && (!p.season || p.i===keepId)
-    && (!ex.has(p.i) || p.i===keepId) && (dietAllows(p) || p.i===keepId));
-  if(direct.length) return direct;
-  const fallback = new Set(pool(cat).map(p=>p.i));
-  return PRODUCTS.filter(p=>fallback.has(p.i) || p.i===keepId);
+  const direct=PRODUCTS.filter(p=>productFitsSlot(p,cat) && (!p.season || p.i===keepId)
+    && (manualCategoryMatches(p,cat) || p.i===keepId));
+  return direct.length ? direct : pool(cat);
 }
 const HEALTH_LABELS = {
   pregnancy:'вагітність або грудне вигодовування',
@@ -472,7 +526,8 @@ function medicalSafety(){
   const h = state.profile.health || {};
   const active = Object.keys(HEALTH_LABELS).filter(k=>!!h[k]);
   const labels = active.map(k=>HEALTH_LABELS[k]);
-  if(state.profile.ageRestricted || (+state.profile.age||0)<18) labels.unshift('вік до 18 років');
+  if(state.profile.age===null || state.profile.age>90) labels.unshift('потрібно вказати вік від 18 до 90 років');
+  else if(state.profile.age<18) labels.unshift('вік до 18 років');
   if(state.profile.goal==='loss' && bmiOf(state.profile)<18.5) labels.unshift('ІМТ нижче 18,5 при цілі схуднення');
   return {blocked:labels.length>0, active, labels};
 }
@@ -495,20 +550,15 @@ function generationBlockReason(){
   if(pools.empty.length) return `Неможливо скласти меню без порушення виключень. Немає дозволених продуктів у категоріях: ${pools.empty.join(', ')}.`;
   return '';
 }
-function repairLoadedDays(){
-  let valid = true;
+function fixExcludedInDays(){
   for(const day of state.days) for(const meal of day) meal.forEach((c,ci)=>{
-    const tpl = MEAL_COMPS[c.mealId] && MEAL_COMPS[c.mealId][ci];
     const current = prodById(c.prodId);
-    if(!tpl){ valid=false; return; }
-    if(!current || activeExcludedSet().has(c.prodId) || !dietAllows(current) || !categoryMatches(current,tpl.cat)){
-      const replacement = pool(tpl.cat, c.mealId==='b')[0];
-      if(!replacement){ valid=false; return; }
-      c.prodId = replacement.i;
-      c.customG = null;
+    const tpl = MEAL_COMPS[c.mealId] && MEAL_COMPS[c.mealId][ci];
+    if(tpl && (!current || !productFitsSlot(current,tpl.cat))){
+      const ps = pool(tpl.cat, c.mealId==='b').filter(p=>p.i!==c.prodId);
+      if(ps.length){ c.prodId = rnd(ps).i; c.customG = null; }
     }
   });
-  return valid;
 }
 
 /* ============ РОЗРАХУНКИ ============ */
@@ -564,9 +614,10 @@ function paceInfo(pr, s, tdee){
   }
   return {dir:0, rate:0, pct:0};
 }
+function calculationAge(age){ return age===null ? 30 : Math.max(18,Math.min(90,age)); }
 function calcTargets(){
   const pr = sanitizeProfile(), s = state.settings;
-  const bmr = 10*pr.weight + 6.25*pr.height - 5*pr.age + (pr.sex==='m' ? 5 : -161);
+  const bmr = 10*pr.weight + 6.25*pr.height - 5*calculationAge(pr.age) + (pr.sex==='m' ? 5 : -161);
   const tdee = bmr * activityFactor(pr);
   const pace = paceInfo(pr, s, tdee);
   let kcal = tdee*(1 + pace.dir*pace.pct/100);
@@ -610,7 +661,7 @@ function calcTargets(){
 /* міграція налаштувань зі старих збережень (v9: deficit/surplus у відсотках) */
 function migrateSettings(){
   const pr=state.profile, s=state.settings;
-  const bmr = 10*pr.weight + 6.25*pr.height - 5*pr.age + (pr.sex==='m'?5:-161);
+  const bmr = 10*pr.weight + 6.25*pr.height - 5*calculationAge(pr.age) + (pr.sex==='m'?5:-161);
   const tdee = bmr*activityFactor(pr);
   if(s.lossRate==null)
     s.lossRate = Math.round((s.deficit!=null?s.deficit:17)/100*tdee*7/KCAL_PER_KG*10)/10;
@@ -629,10 +680,11 @@ function migrateSettings(){
   const safeIds = values => Array.isArray(values)
     ? [...new Set(values.filter(v=>typeof v==='string' && /^[A-Za-z0-9_-]{1,48}$/.test(v)))].slice(0,500) : [];
   s.excluded = safeIds(s.excluded);
-  s.manualExcluded = safeIds(s.manualExcluded);
-  s.includedOverrides = safeIds(s.includedOverrides);
-  s.activePresets = Array.isArray(s.activePresets)
-    ? [...new Set(s.activePresets.filter(key=>Object.prototype.hasOwnProperty.call(PRESETS,key)))] : [];
+  if(hasExclusionState()){
+    s.manualExcluded = safeIds(s.manualExcluded);
+    s.includedOverrides = safeIds(s.includedOverrides);
+    s.activePresets = [...new Set(s.activePresets.filter(key=>Object.prototype.hasOwnProperty.call(PRESETS,key)))];
+  }
   migrateExclusionState();
   if(pr.muscular==null) pr.muscular = false;
   if(!['omnivore','vegetarian','vegan'].includes(pr.diet)) pr.diet = 'omnivore';
@@ -825,19 +877,17 @@ function buildDay(dayComps, t){
   const meals = plan.map((m,mi)=>{
     const mealKcal = t.kcal*m.share;
     const comps = dayComps[mi] || [];
-    const adapted = adaptShares(comps.length ? comps[0].mealId : m.id, t);
-    const items = comps.map((mc,idx)=>{
+    const adapted = adaptShares(m.id, t);
+    const items = comps.flatMap((mc,idx)=>{
       const tpl = adapted[idx] || (MEAL_COMPS[mc.mealId] && MEAL_COMPS[mc.mealId][idx]) || {cat:'carb', sh:1};
       const current = prodById(mc.prodId);
-      const ex = activeExcludedSet();
-      const p = current && !ex.has(current.i) && dietAllows(current) && categoryMatches(current,tpl.cat)
-        ? current : pool(tpl.cat, m.id==='b')[0];
-      if(!p) throw new Error('Немає дозволеного продукту для категорії '+tpl.cat);
+      if(mc.mealId!==m.id || !current || !productFitsSlot(current,tpl.cat)) return [];
+      const p=current;
       const [lo,hi] = gramBounds(p);
       const fixed = mc.customG!=null;
       let g = fixed ? mc.customG
                     : Math.min(hi, Math.max(lo, mealKcal*tpl.sh/p.k*100));
-      return { mc, tpl, p, lo, hi, fixed, g0:Math.max(1,g), g };
+      return [{ mc, ci:idx, tpl, p, lo, hi, fixed, g0:Math.max(1,g), g }];
     });
     return { def:m, mealKcal, items };
   });
@@ -867,10 +917,16 @@ function buildDay(dayComps, t){
       a.na+=quality.na*q; a.sf+=quality.sf*q; a.sug+=quality.sug*q; return a;
     },{k:0,p:0,f:0,c:0,fb:0,na:0,sf:0,sug:0});
   }
+  const qualityCoverage={rows:0, na:0, sf:0, sug:0};
+  for(const meal of meals) for(const item of meal.items){
+    if(item.g<=0) continue;
+    qualityCoverage.rows++;
+    for(const key of ['na','sf','sug']) if(item.p[key]==null) qualityCoverage[key]++;
+  }
   const tot = meals.reduce((a,m)=>{a.k+=m.tot.k;a.p+=m.tot.p;a.f+=m.tot.f;a.c+=m.tot.c;a.fb+=m.tot.fb;
       a.na+=m.tot.na;a.sf+=m.tot.sf;a.sug+=m.tot.sug;return a},
     {k:0,p:0,f:0,c:0,fb:0,na:0,sf:0,sug:0});
-  return { targets:t, meals, tot };
+  return { targets:t, meals, tot, qualityCoverage };
 }
 
 /* повний розрахунок дня: повертає структуру для рендеру */
@@ -1028,16 +1084,20 @@ function syncSweetSlot(){
     if(!Array.isArray(day)) continue;
     const last = day[day.length-1];
     const has = last && last[0] && last[0].mealId==='sw';
-    if(want && !has) day.push([newComp('sw',0,null)]);
+    if(want && !has && pool('sweet').length && !medicalSafety().blocked) day.push([newComp('sw',0,null)]);
     if(!want && has) day.pop();
   }
 }
+function dayStructureMatchesPlan(){
+  const plan=getPlan();
+  return state.days.length===7 && state.days.every(day=>
+    day.length===plan.length && day.every((meal,mi)=>
+      meal.length===MEAL_COMPS[plan[mi].id].length && meal.every(c=>c.mealId===plan[mi].id && /^[A-Za-z0-9_-]{1,48}$/.test(c.prodId))));
+}
 function ensureDays(){
-  syncSweetSlot();
-  const plan = getPlan();
-  const valid = state.days.length===7 && state.days.every(day=>
-    day.length===plan.length && day.every((meal,mi)=>meal.length===MEAL_COMPS[plan[mi].id].length));
-  if(!valid) safeGenWeek(false);
+  if(state.ui.locked) return;
+  if(state.days.length===7) syncSweetSlot();
+  if(!dayStructureMatchesPlan()) safeGenWeek(false);
 }
 
 const SIMPLE_FIT_IDS = {
@@ -1264,7 +1324,7 @@ function weightFeedback(entries=state.weights,t=calcTargets(),checkins=state.che
 
 /* Три близькі за поживністю альтернативи для швидкої клієнтської заміни. */
 function swapAlternatives(day,mi,ci,limit=3){
-  const current=day && day.meals[mi] && day.meals[mi].items[ci];
+  const current=day?.meals[mi]?.items.find(it=>it.ci===ci);
   if(!current) return [];
   const used=new Set(day.meals.flatMap(m=>m.items.map(it=>it.p.i)));
   const targetKcal=current.g*current.p.k/100;
@@ -1283,7 +1343,7 @@ function swapAlternatives(day,mi,ci,limit=3){
     }).sort((a,b)=>a.score-b.score || a.p.n.localeCompare(b.p.n)).slice(0,limit);
 }
 function applyClientSwap(mi,ci,prodId){
-  if(!(state.ui && state.ui.mode==='client')) return false;
+  if(!(state.ui && state.ui.mode==='client') || state.ui.swapsDisabled) return false;
   const day=calcDay(state.activeDay);
   const alt=swapAlternatives(day,mi,ci,PRODUCTS.length).find(x=>x.p.i===prodId);
   const comp=state.days[state.activeDay] && state.days[state.activeDay][mi] && state.days[state.activeDay][mi][ci];
@@ -1449,7 +1509,7 @@ function applyMode(){
     ? (nm ? `Програма харчування — ${nm}` : 'Ваша програма харчування')
     : 'Конструктор програми харчування';
   byId('appLead').textContent = isClient()
-    ? 'Норми, меню на тиждень і список покупок. Продукти в межах одного рядка рівноцінні — можна міняти місцями, зберігаючи вказану порцію.'
+    ? 'Норми, меню на тиждень і список покупок. Якщо доступна заміна продукту, застосунок покаже її порцію.'
     : 'Індивідуальний розрахунок калорійності та БЖВ і побудова тижневого меню з рівноцінних продуктів — обирайте будь-який продукт зі списку, грами перерахуються автоматично.';
 }
 function renderTargets(){
@@ -1620,25 +1680,29 @@ function macroRow(kind,name,colorVar,got,target,unit,plain,t){
   </div>`;
 }
 
-function qualitySummary(tot,t){
+function qualitySummary(tot,t,coverage){
   const lim=qualityLimits(t);
   const highSweat=state.settings.sodiumContext==='highSweat';
   const rows=[
-    {kind:'sodium',name:highSweat?'Натрій у меню':'Натрій',got:tot.na,max:highSweat?null:lim.na,unit:'мг'},
-    {kind:'satfat',name:'Насичені жири',got:tot.sf,max:lim.sf,unit:'г'},
-    {kind:'sugar',name:'Вільні цукри',got:tot.sug,max:lim.sug,unit:'г'}
+    {key:'na',kind:'sodium',name:highSweat?'Натрій у меню':'Натрій',got:tot.na,max:highSweat?null:lim.na,unit:'мг'},
+    {key:'sf',kind:'satfat',name:'Насичені жири',got:tot.sf,max:lim.sf,unit:'г'},
+    {key:'sug',kind:'sugar',name:'Вільні цукри',got:tot.sug,max:lim.sug,unit:'г'}
   ];
   const cards=rows.map(x=>{
     const help=qualityMetricHelp(x.kind,t,highSweat);
+    const label=window.nutriLanguage==='en' ? 'Estimated portions' : 'Порцій з оціненим значенням';
+    const estimated=coverage.rows ? `<div class="hint">${label} · ${coverage[x.key]} / ${coverage.rows}</div>` : '';
     if(x.max==null) return `<div class="quality-item ok has-tooltip" ${tooltipAttrs(help,x.name)}>
       <div class="qh"><span>${x.name}</span><span class="qv">≈ ${fmt(x.got)} ${x.unit}</span></div>
       <div class="hint" style="margin-top:7px">Базовий раціон + індивідуальне відновлення під час тривалого навантаження</div>
+      ${estimated}
     </div>`;
     const pct=x.got/Math.max(1,x.max)*100;
     const cls=pct>100?'bad':pct>80?'warn':'ok';
     return `<div class="quality-item ${cls} has-tooltip" ${tooltipAttrs(help,x.name)}>
       <div class="qh"><span>${x.name}</span><span class="qv">≈ ${fmt(x.got)} / ${fmt(x.max)} ${x.unit}</span></div>
       <div class="qbar"><div class="qfill" style="width:${Math.min(100,pct)}%"></div></div>
+      ${estimated}
     </div>`;
   }).join('');
   return `<details class="quality pro-only">
@@ -1725,6 +1789,7 @@ function renderDay(){
   const t = d.targets;
   const cl = isClient();
   const doneN = d.meals.filter((_,mi)=>mealDone(state.activeDay,mi)).length;
+  byId('legacySwapStatus').hidden=!(cl && state.ui.swapsDisabled);
   byId('clientNote').style.display = (cl && state.note) ? '' : 'none';
   byId('clientNote').className = 'notice cnote';
   if(cl && state.note) byId('clientNote').textContent = state.note;
@@ -1742,7 +1807,7 @@ function renderDay(){
       ${macroRow('carb','Вуглеводи','--s-carb',d.tot.c,t.carb,'г',cl,t)}
       ${macroRow('fiber','Клітковина','--s-fib',d.tot.fb,t.fib,'г',cl,t)}
     </div>
-    ${qualitySummary(d.tot,t)}
+    ${qualitySummary(d.tot,t,d.qualityCoverage)}
     ${cl ? '' : balanceHints(d.tot, t)}
     ${cl ? '' : `<div class="hint" style="margin-top:9px">Білок за прийомами: ${
       d.meals.map(m=>fmt(m.tot.p)).join(' / ')} г — для повноцінного синтезу м'язового
@@ -1765,12 +1830,13 @@ function renderDay(){
               mealDone(state.activeDay,mi)?'checked':''}>з'їдено</label>`
              : `<span class="mk">${fmt(m.tot.k)} ккал (ціль ~${fmt(m.mealKcal)}) ·
           Б <span class="mprot${lowP?' low':''}">${fmt(m.tot.p)} г</span> / Ж ${fmt(m.tot.f)} / В ${fmt(m.tot.c)} г</span>`}</div>
-      ${m.items.map((it,ci)=>{
+      ${m.items.map(it=>{
+        const {ci}=it;
         const productLabel = window.nutriProductName ? nutriProductName(it.p) : it.p.n;
         const unit = portionUnit(it.p);
         const custom = it.mc.customG!=null;
         const ua = unitApprox(it.p,it.g);
-        const swaps = cl ? swapAlternatives(d,mi,ci,3) : [];
+        const swaps = cl && !state.ui.swapsDisabled ? swapAlternatives(d,mi,ci,3) : [];
         const swapMenu = swaps.length ? `<details class="swap-menu"><summary title="Рівноцінна заміна">⇄ Замінити</summary>
           <div class="swap-list">${swaps.map(x=>`<button type="button" class="swap-option" data-m="${mi}" data-c="${ci}" data-i="${escHtml(x.p.i)}">
             <span>${escHtml(window.nutriProductName?nutriProductName(x.p):x.p.n)}</span><span>≈ ${x.g} г</span></button>`).join('')}</div></details>` : '';
@@ -1976,17 +2042,6 @@ function renderExcluded(){
   }
 }
 /* виключені продукти в уже зібраному меню замінюємо на дозволені */
-function fixExcludedInDays(){
-  const ex = activeExcludedSet();
-  for(const day of state.days) for(const meal of day) meal.forEach((c,ci)=>{
-    const current = prodById(c.prodId);
-    const tpl = MEAL_COMPS[c.mealId] && MEAL_COMPS[c.mealId][ci];
-    if(tpl && (!current || ex.has(c.prodId) || !dietAllows(current) || !categoryMatches(current,tpl.cat))){
-      const ps = pool(tpl.cat, c.mealId==='b').filter(p=>p.i!==c.prodId);
-      if(ps.length){ c.prodId = rnd(ps).i; c.customG = null; }
-    }
-  });
-}
 function addExcluded(ids){
   setManualExclusion(ids,true);
   fixExcludedInDays(); renderExcluded(); renderAll();
@@ -2089,8 +2144,7 @@ function buildPrintView(){
   }
 
   html += `<div class="foot">
-    <div style="flex:1">Продукти в межах однієї категорії взаємозамінні — можна міняти місцями,
-      зберігаючи вказану порцію.<br>
+    <div style="flex:1">Підбирайте заміни в застосунку або узгоджуйте їх зі спеціалістом.<br>
       <b>Зважування:</b> крупи, макарони й бобові — сухими; м'ясо, рибу та субпродукти — сирими
       (після готування маса меншає на 25–30% у м'яса та ~20% у риби); овочі й фрукти — очищеними.<br>
       Рідина: <b>${L(waterCalc(pr.weight).drinkLo)}–${L(waterCalc(pr.weight).drinkHi)} л на день</b> — рахуються всі напої
@@ -2113,7 +2167,9 @@ function saveToFile(){
   a.click(); URL.revokeObjectURL(a.href);
 }
 function loadFromFile(file){
+  if(file.size>2_000_000){ alert('Файл програми завеликий.'); return; }
   const rd = new FileReader();
+  rd.onerror=()=>alert('Не вдалося прочитати файл програми.');
   rd.onload = () => {
     try{
       const data = JSON.parse(rd.result);
@@ -2132,7 +2188,7 @@ function setSelectNum(id, v){
 }
 function syncFormFromState(){
   const pr = sanitizeProfile(), s = state.settings;
-  byId('fName').value = pr.name; byId('fAge').value = pr.age;
+  byId('fName').value = pr.name; byId('fAge').value = pr.age ?? '';
   byId('fHeight').value = pr.height; byId('fWeight').value = pr.weight;
   byId('fWaist').value = pr.waist || '';
   byId('fMuscular').checked = !!pr.muscular;
@@ -2205,12 +2261,12 @@ function clientShareSettings(){
   const s=state.settings;
   return {lossRate:s.lossRate,gainRate:s.gainRate,proteinPerKg:s.proteinPerKg,fatPct:s.fatPct,
     meals:s.meals,sweetPct:s.sweetPct,weekMode:s.weekMode,foodVolume:s.foodVolume,
-    sodiumContext:s.sodiumContext,times:sanitizeTimes(s.times)};
+    sodiumContext:s.sodiumContext,times:sanitizeTimes(s.times),excluded:[...excludedSet()]};
 }
 async function packStateToUrl(forClient){
   migrateSettings();
   sanitizeProfile();
-  const payload = {v:4, p:forClient?clientShareProfile():state.profile,
+  const payload = {v:5, p:forClient?clientShareProfile():state.profile,
     s:forClient?clientShareSettings():state.settings, d:state.days,
     n:state.note||'', m:forClient?'c':'p', c:PRODUCTS.filter(p=>p.custom)};
   const json = JSON.stringify(payload);
@@ -2256,8 +2312,8 @@ function bindProfileNumber(id, key, lo, hi, fb, nullable=false){
   const el = byId(id);
   el.addEventListener('input', e=>{
     const raw = String(e.target.value).replace(',', '.').trim();
-    if(key==='age') state.profile.ageRestricted = !!raw && isFinite(+raw) && +raw<18;
-    state.profile[key] = nullable && !raw ? null : clampNum(raw, lo, hi, fb);
+    state.profile[key] = key==='age' ? (raw ? Number(raw) : null)
+      : nullable && !raw ? null : clampNum(raw, lo, hi, fb);
     if(key==='waist'){ renderTargets(); saveLocal(); }
     else renderAll();
   });
@@ -2713,7 +2769,7 @@ byId('mealsWrap').addEventListener('click', e=>{
   const weighButton=e.target.closest('.weigh-help-btn');
   if(weighButton){
     const meal=calcDay(state.activeDay).meals[+weighButton.dataset.m];
-    const item=meal&&meal.items[+weighButton.dataset.c];
+    const item=meal?.items.find(it=>it.ci===+weighButton.dataset.c);
     openWeighGuide(weighTopicForProduct(item?.p),item?.p,weighButton);
     return;
   }
@@ -2733,7 +2789,17 @@ byId('mealsWrap').addEventListener('click', e=>{
   renderDay(); renderShop();
 });
 
-byId('btnPrint').addEventListener('click', ()=>{ buildPrintView(); window.print(); });
+function menuReadyToShare(){
+  if(!dayStructureMatchesPlan()) return false;
+  return state.days.every((_,di)=>calcDay(di).meals.every(m=>m.items.length===MEAL_COMPS[m.def.id].length));
+}
+byId('btnPrint').addEventListener('click', ()=>{
+  if(!menuReadyToShare() || medicalSafety().blocked){
+    alert('Для друку потрібне повне меню та профіль, для якого дозволено розрахунок.');
+    return;
+  }
+  buildPrintView(); window.print();
+});
 byId('btnSave').addEventListener('click', saveToFile);
 byId('btnSaveBrowser').addEventListener('click', ()=>{
   if(saveLocalNow()) alert('Поточну програму збережено у сховищі цього браузера без шифрування.');
@@ -2742,10 +2808,10 @@ byId('btnForgetLocal').addEventListener('click', ()=>{
   if(confirm('Видалити локальну копію анкети, меню та прогресу з цього браузера? Поточна відкрита сторінка не закриється.')) forgetLocal();
 });
 async function shareLink(forClient){
-  const reason = forClient ? generationBlockReason() : '';
+  const reason = forClient ? (generationBlockReason() || (!menuReadyToShare() ? 'Спершу складіть повне меню.' : '')) : '';
   if(reason){ alert(reason); return; }
   const warning = forClient
-    ? 'Створити посилання на спрощений вигляд? Воно не міститиме поля імені, талії, медичного скринінгу чи історії прогресу. Нотатка спеціаліста входить у посилання. Кожен власник посилання зможе прочитати меню й базові параметри розрахунку.'
+    ? 'Створити посилання на спрощений вигляд? Виключені продукти входять у посилання без причин виключення. Воно не міститиме поля імені, талії, медичного скринінгу чи історії прогресу. Нотатка спеціаліста входить у посилання. Кожен власник посилання зможе прочитати меню й базові параметри розрахунку.'
     : 'Створити повне посилання для колеги? Воно міститиме анкету, медичний скринінг, налаштування та меню без шифрування. Надсилайте його лише довіреному отримувачу.';
   if(!confirm(warning)) return;
   const url = await packStateToUrl(forClient);
@@ -2867,13 +2933,15 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', ()=>{
 /* ============ СТАРТ ============ */
 (async ()=>{
 const fromLink = await unpackStateFromHash();
-const restored = fromLink || loadLocal();
+const invalidLink=!fromLink && location.hash.startsWith('#p=');
+if(!fromLink) loadLocal();
 migrateSettings();
 sanitizeProfile();
 ensureDays();
 syncFormFromState();
 renderExcluded();
 renderAll();
+if(invalidLink) showStorageStatus('Не вдалося відкрити програму. Перевірте адресу або попросіть спеціаліста створити нове посилання.',true);
 if(fromLink){
   showStorageStatus('Програму відкрито з посилання без перезапису локального профілю. Щоб зберегти її на цьому пристрої, натисніть відповідну кнопку нижче.');
   setTimeout(()=>alert('Програму відкрито з посилання. Вона не перезаписала локальну копію на цьому пристрої.'),300);
