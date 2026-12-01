@@ -15,8 +15,8 @@ assert(progressStart>0&&progressEnd>progressStart,'progress render source is dis
 const progressRender = app.slice(progressStart,progressEnd);
 const ids = [...documentHtml.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
 assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css">') &&
-  documentHtml.includes('<script src="./food-data.js"></script>') &&
-  documentHtml.includes('<script src="./app.js"></script>') &&
+  documentHtml.includes('<script src="./food-data.js?v=50"></script>') &&
+  documentHtml.includes('<script src="./app.js?v=50"></script>') &&
   !/<script>/.test(documentHtml),
   'application CSS and JavaScript are externalized');
 assert(documentHtml.includes('Content-Security-Policy') && documentHtml.includes("script-src 'self'") &&
@@ -129,6 +129,11 @@ assert(html.includes("!hasSideNeighbor('right')") && html.includes("!hasSideNeig
 assert(html.includes('top:auto!important;right:10px') && html.includes('bottom:max(10px,env(safe-area-inset-bottom))'),
   'narrow and foldable phone layouts use a stable safe-area-aware bottom tooltip');
 const swSource = fs.readFileSync('sw.js','utf8');
+for(const asset of ['app.js','food-data.js','i18n-ui.js']){
+  const scriptUrl=[...documentHtml.matchAll(/<script src="([^"]+)"/g)].map(match=>match[1]).find(url=>url.startsWith('./'+asset+'?v='));
+  assert(scriptUrl && swSource.includes("'"+scriptUrl+"'"),asset+' uses the same versioned URL online and offline');
+}
+assert(swSource.includes("ignoreSearch:e.request.mode==='navigate'"),'offline assets only match their exact versioned URL');
 assert(swSource.includes('res.ok') && swSource.includes("res.type === 'basic'"),
   'service worker only runtime-caches successful same-origin app responses');
 assert(swSource.includes("k.startsWith(CACHE_PREFIX)") && !swSource.includes("keys.filter(k => k !== CACHE)"),

@@ -1,17 +1,16 @@
-/* Service worker: офлайн-робота додатку.
-   При оновленні index.html підвищуйте номер версії кешу (v49 → v50), щоб
-   користувачі отримали свіжу версію. */
+/* При зміні версій файлів оновлюйте їхні URL тут і в index.html
+   та підвищуйте номер кешу. URL з версією має збігатися для онлайн і офлайн. */
 const CACHE_PREFIX = 'nutri-konstruktor-';
-const CACHE = CACHE_PREFIX + 'v49';
+const CACHE = CACHE_PREFIX + 'v50';
 const ASSETS = [
-  './', './index.html', './styles.css', './food-data.js', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
+  './', './index.html', './styles.css', './food-data.js?v=50', './app.js?v=50', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './training-constructor-preview.jpg', './training-exercise-preview.webp',
   './balanced-plate-banner-wide.jpg',
-  './i18n-ui.js', './i18n-safety.js', './i18n-foods-1.js', './i18n-foods-2.js', './i18n-recipes.js', './i18n-sprint2.js', './i18n-adaptive.js', './i18n-checkin.js', './i18n-weighing.js', './i18n.js'
+  './i18n-ui.js?v=50', './i18n-safety.js', './i18n-foods-1.js', './i18n-foods-2.js', './i18n-recipes.js', './i18n-sprint2.js', './i18n-adaptive.js', './i18n-checkin.js', './i18n-weighing.js', './i18n.js'
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(asset=>new Request(asset,{cache:'reload'})))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -35,7 +34,7 @@ self.addEventListener('fetch', e => {
         }
         return res;
       })
-      .catch(() => caches.match(e.request, { ignoreSearch: true })
+      .catch(() => caches.match(e.request, {ignoreSearch:e.request.mode==='navigate'})
         .then(hit => hit || (e.request.mode === 'navigate' ? caches.match('./index.html') : Response.error())))
   );
 });
