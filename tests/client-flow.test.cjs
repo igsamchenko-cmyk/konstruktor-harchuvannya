@@ -21,7 +21,7 @@ const server = createServer(async (req,res)=>{
 async function main(){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const url = 'http://127.0.0.1:'+server.address().port+'/';
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({channel:process.env.NUTRI_BROWSER_CHANNEL || undefined});
   try {
     const pro = await browser.newPage();
     const errors = [];
