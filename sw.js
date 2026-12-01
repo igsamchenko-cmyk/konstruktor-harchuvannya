@@ -1,8 +1,8 @@
 /* Service worker: офлайн-робота додатку.
-   При оновленні index.html підвищуйте номер версії кешу (v48 → v49), щоб
+   При оновленні index.html підвищуйте номер версії кешу (v49 → v50), щоб
    користувачі отримали свіжу версію. */
 const CACHE_PREFIX = 'nutri-konstruktor-';
-const CACHE = CACHE_PREFIX + 'v48';
+const CACHE = CACHE_PREFIX + 'v49';
 const ASSETS = [
   './', './index.html', './styles.css', './food-data.js', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './training-constructor-preview.jpg', './training-exercise-preview.webp',

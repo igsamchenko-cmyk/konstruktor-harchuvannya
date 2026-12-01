@@ -21,6 +21,6 @@ The simplified-view payload omits:
 - weight and check-in history;
 - the completion checklist.
 
-It still contains the specialist note, menu, and the basic numeric inputs required to reproduce nutrition targets. Review the note for identifying details and use a trusted delivery channel. The full colleague link contains the profile, medical screening, settings, and menu and should be shared only with an intended trusted recipient.
+It still contains the specialist note, menu, effective product exclusions without their reasons, and the basic numeric inputs required to reproduce nutrition targets. Review the note for identifying details and use a trusted delivery channel. The full colleague link contains the profile, medical screening, settings, and menu and should be shared only with an intended trusted recipient.
 
 A professional multi-client service requires a dedicated origin, authenticated server storage, tenant separation, retention rules, and audit logging. This static app does not provide those guarantees.

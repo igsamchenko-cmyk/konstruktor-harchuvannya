@@ -13,3 +13,8 @@ Object.assign(window.NUTRI_EN,{
   "Збережена локальна копія пошкоджена й не була завантажена.":"The saved local copy is damaged and was not loaded.",
   "Програму відкрито з посилання без перезапису локального профілю. Щоб зберегти її на цьому пристрої, натисніть відповідну кнопку нижче.":"The program was opened from a link without overwriting the local profile. Use the button below to save it on this device."
 });
+
+Object.assign(window.NUTRI_EN,{
+  "Норми, меню на тиждень і список покупок. Якщо доступна заміна продукту, застосунок покаже її порцію.": "Targets, a weekly menu and a shopping list. The app shows the serving size when a swap is available.",
+  "Для замін потрібне нове посилання від спеціаліста. Це меню можна переглянути й роздрукувати.": "Ask your specialist for a new link to enable swaps. You can view and print this menu."
+});

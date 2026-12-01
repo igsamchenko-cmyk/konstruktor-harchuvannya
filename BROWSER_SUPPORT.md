@@ -17,3 +17,11 @@ Before a release, verify at minimum:
 - print preview;
 - first online load followed by an offline navigation;
 - narrow-phone and foldable layouts.
+
+Run the Chromium workflow test after installing Playwright:
+
+```sh
+npm install --no-save --no-package-lock playwright@1.58.2
+npx playwright install chromium
+node tests/client-flow.test.cjs
+```
