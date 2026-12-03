@@ -477,7 +477,7 @@ function dietAllows(p){
   if(diet==='omnivore') return true;
   if(p.custom) return p.diet===diet || (diet==='vegetarian' && p.diet==='vegan');
   if(diet==='vegetarian') return !PRESETS.vegetarian.includes(p.i);
-  if(p.c==='dairy' || p.excludes?.some(tag=>['lactose','vegetarian','nonVegan'].includes(tag))) return false;
+  if((p.c==='dairy' && !p.vegan) || p.excludes?.some(tag=>['lactose','vegetarian','nonVegan'].includes(tag))) return false;
   if(p.dish || p.c==='protein' || p.c==='sweet') return !!p.vegan;
   return true;
 }
@@ -799,7 +799,8 @@ const OPT_WM = 0.9;    /* тримати калорійність кожного
 const OPT_LAM = 0.10;  /* тяжіння до стартових грамів — зберігає структуру прийому */
 
 function optimizeDay(meals, t){
-  const W0 = state.profile.diet==='vegan' ? {...OPT_W,p:3.6} : OPT_W;
+  const protShare = t.prot*4/Math.max(1,t.kcal);
+  const W0 = (state.profile.diet==='vegan' || protShare < 0.18 || protShare > 0.23) ? {...OPT_W,p:3.6} : OPT_W;
   const W = state.settings.foodVolume==='compact' ? {...W0,fb:0.12} : W0;
   const T = {k:Math.max(1,t.kcal), p:Math.max(1,t.prot), f:Math.max(1,t.fat),
              c:Math.max(1,t.carb), fb:Math.max(1,t.fib)};
@@ -857,7 +858,8 @@ function optimizeDay(meals, t){
 /* наскільки день влучив у цілі (менше — краще) */
 function dayScore(tot, t){
   const rel = (got,want,w) => { const d=(got-Math.max(1,want))/Math.max(1,want); return w*d*d; };
-  const proteinWeight = state.profile.diet==='vegan' ? 3.6 : 2.6;
+  const protShare = t.prot*4/Math.max(1,t.kcal);
+  const proteinWeight = (state.profile.diet==='vegan' || protShare < 0.18 || protShare > 0.23) ? 3.6 : 2.6;
   /* клітковина: недобір карається сильно, перебір — майже ні */
   const dfb = (tot.fb - t.fib)/Math.max(1,t.fib);
   const fibPenalty = state.settings.foodVolume==='compact' ? (dfb<0 ? 0.35 : 0.08) : (dfb<0 ? 1.2 : 0.12);
@@ -966,6 +968,10 @@ function newComp(mealId, tplIdx, prevProdId){
     const denseCarbs = ps.filter(p=>p.k>=200);
     if(denseCarbs.length>=3) ps = denseCarbs;
   }
+  if(tpl.cat==='fat' && PORTION_SCALE>=1.65){
+    const denseFats = ps.filter(p=>p.f>=40 && !p.gb);
+    if(denseFats.length>=3) ps = denseFats;
+  }
   /* у перекуси та сніданок не підставляємо олію/масло — лише горіхи, насіння тощо */
   if(tpl.cat==='fat' && mealId!=='l' && mealId!=='d'){
     const noOil = ps.filter(p=>!p.oil); if(noOil.length) ps = noOil;
@@ -1058,7 +1064,7 @@ function genDay(dayIdx, prevDay, weeklyUsage=null){
   const t = calcTargets();
   PORTION_SCALE = Math.min(2.3, Math.max(1, t.kcal/2000));
   let best = null, bestScore = Infinity;
-  const tries = state.profile.diet==='vegan' ? 100 : 90;
+  const tries = state.profile.diet==='vegan' ? 100 : (t.kcal>=3300 ? 120 : 90);
   for(let i=0;i<tries;i++){
     const cand = randomDay(prevDay);
     if(exceedsWeeklyLimits(cand, weeklyUsage)) continue;
@@ -1378,6 +1384,147 @@ function applyClientSwap(mi,ci,prodId){
   comp.prodId=alt.p.i;
   comp.customG=alt.g;
   return true;
+}
+function slotPortionForKcal(p, targetKcal){
+  const [lo,hi] = gramBounds(p);
+  let g = Math.min(hi, Math.max(lo, targetKcal/Math.max(1,p.k)*100));
+  if(p.u) g = snapUnitGrams(p, g, lo, hi);
+  else { const step = p.k>=300 ? 1 : 5; g = Math.round(g/step)*step; }
+  return Math.min(hi, Math.max(lo, g));
+}
+function recommendedForSlot(day, mi, ci, limit=4){
+  const meal = day?.meals[mi];
+  const current = meal?.items.find(it=>it.ci===ci);
+  if(!current) return [];
+  const t = day.targets || calcTargets();
+  const mealId = meal.def.id;
+  const used = new Set(day.meals.flatMap(m=>m.items.map(it=>it.p.i)));
+  const targetKcal = current.g * current.p.k / 100;
+  const pGap = (t.prot - day.tot.p) / Math.max(1, t.prot);
+  const fGap = (t.fat  - day.tot.f) / Math.max(1, t.fat);
+  const cGap = (t.carb - day.tot.c) / Math.max(1, t.carb);
+  const fbGap = (t.fib - day.tot.fb) / Math.max(1, t.fib);
+  const clientMode = !!(state.ui && state.ui.mode==='client');
+  const density = (p, key) => (+p[key]||0)/Math.max(1,+p.k||0);
+  const scored = selectList(current.tpl.cat, current.p.i)
+    .filter(p=>p.i!==current.p.i && !p.season && p.k>0)
+    .map(p=>{
+      const g = slotPortionForKcal(p, targetKcal);
+      const q = g/100, cq = current.g/100;
+      const dP = p.p*q - current.p.p*cq;
+      const dF = p.f*q - current.p.f*cq;
+      const dC = p.cb*q - current.p.cb*cq;
+      const dFb = (p.fb||0)*q - (current.p.fb||0)*cq;
+      const densityDiff = Math.abs(density(p,'p')-density(current.p,'p'))*6
+        + Math.abs(density(p,'f')-density(current.p,'f'))*4
+        + Math.abs(density(p,'cb')-density(current.p,'cb'))*3;
+      let score = clientMode ? densityDiff : 0;
+      if(!clientMode){
+        score -= (pGap*dP/Math.max(1,t.prot)*8 + fGap*dF/Math.max(1,t.fat)*6 + cGap*dC/Math.max(1,t.carb)*5 + Math.max(0,fbGap)*dFb/Math.max(1,t.fib)*4);
+        score += densityDiff * 0.35;
+      }
+      if(used.has(p.i)) score += 0.28;
+      if(mealId==='b' && p.brk) score -= 0.25;
+      if(p.oil && (mealId==='b' || mealId==='s1' || mealId==='s2')) score += 0.6;
+      if(p.manualOnly) score += 0.25;
+      if(t.kcal>=3300 && current.tpl.cat==='carb' && p.k>=200) score -= 0.3;
+
+      let reason = 'збалансовано';
+      if(p.dish) reason = 'готова страва';
+      else if(pGap > 0.04 && dP >= 4) reason = '+білок';
+      else if(fGap < -0.04 && dF <= -3) reason = 'менше жиру';
+      else if(fbGap > 0.05 && dFb >= 2) reason = '+клітковина';
+      else if(t.kcal >= 3300 && p.k >= 250 && current.p.k < 150) reason = 'калорійніше';
+      else if(!p.raw && !p.dry && !p.dish) reason = 'без готування';
+      return {p, g, reason, score};
+    })
+    .sort((a,b)=>a.score-b.score || a.p.n.localeCompare(b.p.n));
+
+  const out = scored.slice(0, limit);
+  const dishCand = scored.find(x=>x.p.dish);
+  if(dishCand && limit>=3 && !out.some(x=>x.p.dish)){
+    out[out.length-1] = dishCand;
+  }
+  return out;
+}
+function genMealForDay(dayIdx, mealIdx){
+  if(generationBlockReason()) return false;
+  const day = state.days[dayIdx];
+  const plan = getPlan();
+  const mDef = plan[mealIdx];
+  if(!Array.isArray(day) || !mDef || !day[mealIdx]) return false;
+  const t = calcTargets();
+  PORTION_SCALE = Math.min(2.3, Math.max(1, t.kcal/2000));
+  const weeklyUsage = weeklyUsageExcluding(dayIdx);
+  const otherUsage = new Map(weeklyUsage);
+  day.forEach((meal, mi)=>{
+    if(mi===mealIdx) return;
+    for(const comp of meal){
+      const p = prodById(comp.prodId);
+      if(p && p.maxPerWeek) otherUsage.set(p.i, (otherUsage.get(p.i)||0)+1);
+    }
+  });
+  const prevMeal = day[mealIdx];
+  let best = null, bestScore = Infinity;
+  for(let i=0; i<35; i++){
+    const candMeal = MEAL_COMPS[mDef.id].map((_,ci)=>newComp(mDef.id, ci, prevMeal[ci]?.prodId));
+    const candDay = day.map((m,mi)=>mi===mealIdx ? candMeal : m.map(c=>({...c})));
+    if(exceedsWeeklyLimits([candMeal], otherUsage)) continue;
+    const built = buildDay(candDay, t);
+    const sameCount = candMeal.filter((c,ci)=>prevMeal[ci] && c.prodId===prevMeal[ci].prodId).length;
+    const sc = dayScore(built.tot, t) + mealProteinPenalty(built, t) + (sameCount===candMeal.length ? 0.5 : 0);
+    if(sc < bestScore){ bestScore = sc; best = candMeal; }
+  }
+  if(!best) return false;
+  state.days[dayIdx][mealIdx] = best;
+  enforceWeeklyProductLimits();
+  return true;
+}
+function mealIdeaTip(meal){
+  if(!meal || !meal.items.length) return '';
+  const items = meal.items;
+  if(items.some(it=>it.p.dish && it.p.rc))
+    return 'Готову страву зважуйте за загальним виходом; порцію легко взяти із собою.';
+  const hasRawProtein = items.some(it=>it.p.raw && (it.p.c==='protein' || it.tpl.cat==='protein'));
+  const hasOil = items.some(it=>it.p.oil);
+  const hasVeg = items.some(it=>it.p.c==='veg');
+  const hasDryCarb = items.some(it=>it.p.dry && it.p.c==='carb');
+  if(hasRawProtein && hasOil && hasVeg)
+    return 'М’ясо або рибу запечіть чи тушкуйте без жиру, а олією заправте овочі.';
+  if(meal.def.id==='b' && items.some(it=>it.p.i==='c04') && items.some(it=>it.p.c==='fruit'))
+    return 'Можна приготувати як ліниву вівсянку з вечора або теплий боул із фруктами.';
+  if((meal.def.id==='s1' || meal.def.id==='s2') && items.every(it=>!it.p.raw && !it.p.dry))
+    return 'Швидкий перекус без готування — зручно взяти на роботу чи в дорогу.';
+  if(items.some(it=>it.p.dry && it.p.c==='carb' && it.g>=130))
+    return 'Велику порцію крупи зручно розділити на 2 прийоми або обрати компактний об’єм овочів.';
+  if(hasRawProtein && hasDryCarb)
+    return 'Зважуйте крупу сухою, а м’ясо/рибу сирими — після готування вага змінюється через воду.';
+  return '';
+}
+function goalRecommendations(day, t){
+  const list = [];
+  const goal = state.profile.goal;
+  if(goal==='loss'){
+    list.push('Для ситості на дефіциті тримайте білок у кожному основному прийомі й обирайте об’ємніші овочі або цільні фрукти.');
+    list.push('Орієнтуйтесь на 7-денний тренд ваги, а не на окреме зважування після солоної їжі чи тренування.');
+  }else if(goal==='gain'){
+    if(t.kcal>=3300)
+      list.push('На високій калорійності легше добирати норму через сухі крупи, пасту, горіхи, сири та 4–5 прийомів їжі, а овочі можна перемкнути у «Компактний» об’єм.');
+    else
+      list.push('Для росту м’язів без зайвого жиру поєднуйте помірний профіцит із прогресією в силових тренуваннях і сном 7–9 годин.');
+    list.push('Якщо вага стоїть 2–3 тижні при дотриманні меню ≥90%, підніміть орієнтир на +100–150 ккал або відкалібруйте підтримку.');
+  }else{
+    list.push('На підтримці чергуйте 2–3 звичні варіанти сніданку та перекусу — це утримує вагу без постійного контролю.');
+  }
+  if(day && day.tot.fb < t.fib*0.9)
+    list.push('Клітковини сьогодні трохи нижче цілі — замініть частину гарніру на гречку, бобові, ягоди чи цільнозерновий хліб.');
+  if(state.profile.diet==='vegan')
+    list.push('У веганському раціоні комбінуйте бобові з крупами та окремо контролюйте B12, омега-3, йод, залізо й кальцій.');
+  else if(state.profile.training>=0.10)
+    list.push('У дні тренувань зручно ставити основну частину вуглеводів у прийоми до та після заняття.');
+  if((state.settings.sweetPct||0)>0)
+    list.push('Слот «Смаколик» уже вписаний у денну норму — плануйте його після основного прийому їжі для кращої ситості.');
+  return list.slice(0,4);
 }
 
 /* ============ РЕНДЕР ============ */
@@ -1838,6 +1985,9 @@ function renderDay(){
   byId('clientNote').className = 'notice cnote';
   if(cl && state.note) byId('clientNote').textContent = state.note;
 
+  const recs = goalRecommendations(d, t);
+  const recHtml = recs.length ? `<details class="rec-details"><summary>💡 Рекомендації під вашу ціль та меню</summary><ul>${recs.map(r=>`<li>${escHtml(r)}</li>`).join('')}</ul></details>` : '';
+
   byId('daySummary').innerHTML = `
     <div class="top">
       <span class="kcal">${fmt(d.tot.k)} ккал</span>
@@ -1853,6 +2003,7 @@ function renderDay(){
     </div>
     ${qualitySummary(d.tot,t,d.qualityCoverage)}
     ${cl ? '' : balanceHints(d.tot, t)}
+    ${recHtml}
     ${cl ? '' : `<div class="hint" style="margin-top:9px">Білок за прийомами: ${
       d.meals.map(m=>fmt(m.tot.p)).join(' / ')} г — для повноцінного синтезу м'язового
       білка основні прийоми мають давати 25–30 г.</div>`}`;
@@ -1863,9 +2014,11 @@ function renderDay(){
   }
 
   const batch = state.settings.weekMode==='batch';
+  const genBlocked = !!generationBlockReason();
   byId('mealsWrap').innerHTML = d.meals.map((m,mi)=>{
     const lowP = !cl && ['b','l','d'].includes(m.def.id) && m.tot.p < 20;
     const reheat = batch && m.def.id==='l' && state.activeDay>0;
+    const tip = mealIdeaTip(m, t);
     return `
     <div class="meal">
       <div class="meal-head"><h3>${m.def.name} <span class="mt">· ${escHtml(mealTimes()[mi]||'')}${
@@ -1873,7 +2026,8 @@ function renderDay(){
         ${cl ? `<label class="eaten"><input type="checkbox" class="ckEat" data-m="${mi}" ${
               mealDone(state.activeDay,mi)?'checked':''}>з'їдено</label>`
              : `<span class="mk">${fmt(m.tot.k)} ккал (ціль ~${fmt(m.mealKcal)}) ·
-          Б <span class="mprot${lowP?' low':''}">${fmt(m.tot.p)} г</span> / Ж ${fmt(m.tot.f)} / В ${fmt(m.tot.c)} г</span>`}</div>
+          Б <span class="mprot${lowP?' low':''}">${fmt(m.tot.p)} г</span> / Ж ${fmt(m.tot.f)} / В ${fmt(m.tot.c)} г <button type="button" class="meal-regen pro-only" data-m="${mi}" title="Інший варіант прийому" aria-label="Інший варіант прийому" ${genBlocked?'disabled':''}>🎲</button></span>`}</div>
+      ${tip ? `<div class="meal-tip">💡 ${escHtml(tip)}</div>` : ''}
       ${m.items.map(it=>{
         const {ci}=it;
         const productLabel = window.nutriProductName ? nutriProductName(it.p) : it.p.n;
@@ -1883,7 +2037,8 @@ function renderDay(){
         const swaps = cl && !state.ui.swapsDisabled ? swapAlternatives(d,mi,ci,3) : [];
         const swapMenu = swaps.length ? `<details class="swap-menu"><summary title="Рівноцінна заміна">⇄ Замінити</summary>
           <div class="swap-list">${swaps.map(x=>`<button type="button" class="swap-option" data-m="${mi}" data-c="${ci}" data-i="${escHtml(x.p.i)}">
-            <span>${escHtml(window.nutriProductName?nutriProductName(x.p):x.p.n)}</span><span>≈ ${x.g} ${portionUnit(x.p)}</span></button>`).join('')}</div></details>` : '';
+            <span>${escHtml(window.nutriProductName?nutriProductName(x.p):x.p.n)}</span><span>≈ ${x.g} ${portionUnit(x.p)}</span></button>`).join('')}
+            <button type="button" class="swap-more" data-m="${mi}" data-c="${ci}" data-cat="${it.tpl.cat}">🔍 Ще варіанти…</button></div></details>` : '';
         const row = cl
           ? `<div class="comp">
               <span class="cat cat-${it.tpl.cat}" title="${CATS[it.tpl.cat].name}">${CATS[it.tpl.cat].short||CATS[it.tpl.cat].name}</span>
@@ -2775,9 +2930,17 @@ weighDialog.addEventListener('close',()=>{ if(weighReturnFocus?.isConnected) wei
 let productPickerCtx = null;
 const productPicker = byId('productPicker');
 const productPickerSearch = byId('productPickerSearch');
+const productPickerFilters = byId('productPickerFilters');
 const productPickerList = byId('productPickerList');
 function pickerText(uk,en){ return window.nutriLanguage==='en' ? en : uk; }
 function pickerProductName(p){ return window.nutriProductName ? nutriProductName(p) : p.n; }
+const PICKER_FILTERS = [
+  {id:'all', uk:'Усі', en:'All', fn:()=>true},
+  {id:'quick', uk:'⚡ Без готування', en:'⚡ No cook', fn:p=>!p.raw && !p.dry && !p.dish},
+  {id:'protein', uk:'💪 Високий білок', en:'💪 High protein', fn:p=>p.p>=12},
+  {id:'light', uk:'🥗 Легкі / клітковина', en:'🥗 Light / fiber', fn:p=>p.k<=120 || (p.fb||0)>=4},
+  {id:'dish', uk:'🍲 Страви', en:'🍲 Dishes', fn:p=>!!p.dish}
+];
 function closeProductPicker(restoreFocus){
   if(!productPickerCtx) return;
   const anchor = productPickerCtx.anchor;
@@ -2787,24 +2950,57 @@ function closeProductPicker(restoreFocus){
   productPickerSearch.value = '';
   if(restoreFocus && anchor.isConnected) anchor.focus({preventScroll:true});
 }
+function renderProductPickerFilters(all){
+  if(!productPickerFilters) return;
+  const active = productPickerCtx.filter || 'all';
+  const chips = PICKER_FILTERS.filter(f=>f.id==='all' || all.some(f.fn));
+  if(chips.length<=1){ productPickerFilters.innerHTML=''; return; }
+  productPickerFilters.innerHTML = chips.map(f=>
+    `<button type="button" class="picker-chip${active===f.id?' on':''}" role="tab" aria-selected="${active===f.id?'true':'false'}" data-filter="${f.id}">${escHtml(pickerText(f.uk,f.en))}</button>`
+  ).join('');
+}
 function renderProductPickerOptions(revealSelected){
   if(!productPickerCtx) return;
   const q = productPickerSearch.value.trim().toLocaleLowerCase('uk-UA');
   const all = selectList(productPickerCtx.cat, productPickerCtx.keepId);
-  const filtered = q ? all.filter(p=>pickerProductName(p).toLocaleLowerCase('uk-UA').includes(q)) : all;
-  const regular = filtered.filter(p=>!p.dish);
-  const dishes = filtered.filter(p=>p.dish);
-  const optionHtml = p => '<button type="button" class="product-option" role="option" data-i="' +
-    escHtml(p.i) + '" aria-selected="' + (p.i===productPickerCtx.keepId?'true':'false') + '">' +
-    '<span>' + escHtml(pickerProductName(p)) + '</span><span class="product-kcal">' +
-    fmt(p.k) + ' ' + pickerText('ккал / 100 г','kcal / 100 g') + '</span></button>';
-  const groupHtml = (label,items) => items.length
-    ? '<div class="product-group-title">' + label + '</div>' + items.map(optionHtml).join('')
+  renderProductPickerFilters(all);
+  const activeFilter = PICKER_FILTERS.find(f=>f.id===productPickerCtx.filter) || PICKER_FILTERS[0];
+  let filtered = all.filter(activeFilter.fn);
+  if(q) filtered = filtered.filter(p=>pickerProductName(p).toLocaleLowerCase('uk-UA').includes(q));
+
+  const day = calcDay(productPickerCtx.day);
+  const currentItem = day?.meals[productPickerCtx.mi]?.items.find(it=>it.ci===productPickerCtx.ci);
+  const targetKcal = currentItem ? currentItem.g * currentItem.p.k / 100 : 0;
+  const recs = (!q && activeFilter.id==='all' && currentItem)
+    ? recommendedForSlot(day, productPickerCtx.mi, productPickerCtx.ci, 4)
+    : [];
+  const recIds = new Set(recs.map(r=>r.p.i));
+
+  const regular = filtered.filter(p=>!p.dish && !recIds.has(p.i));
+  const dishes = filtered.filter(p=>p.dish && !recIds.has(p.i));
+  const macroLine = p => `<span class="product-macros">${pickerText('Б','P')} ${num1(p.p)} · ${pickerText('Ж','F')} ${num1(p.f)} · ${pickerText('В','C')} ${num1(p.cb)}</span>`;
+  const recOptionHtml = rec => {
+    const p = rec.p;
+    const reason = pickerText(rec.reason, rec.reason==='готова страва'?'prepared dish':rec.reason==='+білок'?'+protein':rec.reason==='менше жиру'?'lower fat':rec.reason==='+клітковина'?'+fiber':rec.reason==='калорійніше'?'higher kcal':rec.reason==='без готування'?'no cook':'balanced');
+    return `<button type="button" class="product-option" role="option" data-i="${escHtml(p.i)}" aria-selected="false">` +
+      `<span class="product-option-main"><span>${escHtml(pickerProductName(p))} <em class="product-reason">${escHtml(reason)}</em></span>${macroLine(p)}</span>` +
+      `<span class="product-kcal">≈ ${rec.g} ${portionUnit(p)}</span></button>`;
+  };
+  const optionHtml = p => {
+    const right = productPickerCtx.clientSwap && targetKcal>0 && p.k>0
+      ? `≈ ${slotPortionForKcal(p, targetKcal)} ${portionUnit(p)}`
+      : `${fmt(p.k)} ${pickerText('ккал / 100 г','kcal / 100 g')}`;
+    return `<button type="button" class="product-option" role="option" data-i="${escHtml(p.i)}" aria-selected="${p.i===productPickerCtx.keepId?'true':'false'}">` +
+      `<span class="product-option-main"><span>${escHtml(pickerProductName(p))}</span>${macroLine(p)}</span>` +
+      `<span class="product-kcal">${right}</span></button>`;
+  };
+  const groupHtml = (label,items,renderFn,cls='') => items.length
+    ? `<div class="product-group-title ${cls}">${label}</div>` + items.map(renderFn).join('')
     : '';
-  productPickerList.innerHTML = regular.length || dishes.length
-    ? groupHtml(pickerText('Продукти','Foods'),regular) +
-      groupHtml(pickerText('Готові страви (≈)','Prepared dishes (≈)'),dishes)
-    : '<div class="product-picker-empty">' + pickerText('Нічого не знайдено','No products found') + '</div>';
+  const html = groupHtml(pickerText('★ Рекомендовано для цього прийому','★ Recommended for this meal'), recs, recOptionHtml, 'product-group-rec')
+    + groupHtml(pickerText('Продукти','Foods'), regular, optionHtml)
+    + groupHtml(pickerText('Готові страви (≈)','Prepared dishes (≈)'), dishes, optionHtml);
+  productPickerList.innerHTML = html || '<div class="product-picker-empty">' + pickerText('Нічого не знайдено','No products found') + '</div>';
   if(revealSelected) requestAnimationFrame(()=>{
     const selected = productPickerList.querySelector('[aria-selected="true"]');
     if(selected) selected.scrollIntoView({block:'nearest'});
@@ -2843,7 +3039,7 @@ function positionProductPicker(){
     productPicker.style.maxHeight = maxHeight+'px';
   }
 }
-function openProductPicker(anchor){
+function openProductPicker(anchor, clientSwap=false){
   closeProductPicker(false);
   productPickerCtx = {
     anchor,
@@ -2851,6 +3047,8 @@ function openProductPicker(anchor){
     mi:+anchor.dataset.m,
     ci:+anchor.dataset.c,
     cat:anchor.dataset.cat,
+    filter:'all',
+    clientSwap:!!clientSwap,
     keepId:state.days[state.activeDay][+anchor.dataset.m][+anchor.dataset.c].prodId
   };
   anchor.setAttribute('aria-expanded','true');
@@ -2860,6 +3058,12 @@ function openProductPicker(anchor){
   positionProductPicker();
   requestAnimationFrame(()=>productPickerSearch.focus({preventScroll:true}));
 }
+if(productPickerFilters) productPickerFilters.addEventListener('click',e=>{
+  const chip=e.target.closest('.picker-chip');
+  if(!chip || !productPickerCtx) return;
+  productPickerCtx.filter=chip.dataset.filter||'all';
+  renderProductPickerOptions(false);
+});
 productPickerSearch.addEventListener('input',()=>renderProductPickerOptions(false));
 productPickerSearch.addEventListener('keydown',e=>{
   if(e.key==='ArrowDown'){
@@ -2885,8 +3089,12 @@ productPickerList.addEventListener('click',e=>{
   const comp=state.days[ctx.day] && state.days[ctx.day][ctx.mi] && state.days[ctx.day][ctx.mi][ctx.ci];
   if(!allowed || !comp){ closeProductPicker(false); return; }
   clearAutoFitMsg();
-  comp.prodId=option.dataset.i;
-  comp.customG=null;
+  if(ctx.clientSwap){
+    applyClientSwap(ctx.mi, ctx.ci, option.dataset.i);
+  }else{
+    comp.prodId=option.dataset.i;
+    comp.customG=null;
+  }
   closeProductPicker(false);
   renderDay();
   renderShop();
@@ -2932,9 +3140,24 @@ byId('mealsWrap').addEventListener('click', e=>{
     openWeighGuide(weighTopicForProduct(item?.p),item?.p,weighButton);
     return;
   }
+  const mealRegen=e.target.closest('.meal-regen');
+  if(mealRegen){
+    const reason=generationBlockReason();
+    if(reason){ alert(reason); return; }
+    if(genMealForDay(state.activeDay, +mealRegen.dataset.m)){
+      clearAutoFitMsg();
+      renderDay(); renderShop();
+    }
+    return;
+  }
   const productButton=e.target.closest('.product-select-btn');
   if(productButton){
-    openProductPicker(productButton);
+    openProductPicker(productButton, false);
+    return;
+  }
+  const swapMore=e.target.closest('.swap-more');
+  if(swapMore){
+    openProductPicker(swapMore, true);
     return;
   }
   const swap=e.target.closest('.swap-option');

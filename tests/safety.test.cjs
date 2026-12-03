@@ -19,9 +19,9 @@ const progressEnd = app.indexOf('/* ============ ВИКЛЮЧЕННЯ: РЕНД�
 assert(progressStart>0&&progressEnd>progressStart,'progress render source is discoverable');
 const progressRender = app.slice(progressStart,progressEnd);
 const ids = [...documentHtml.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
-assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css?v=52">') &&
-  documentHtml.includes('<script src="./food-data.js?v=52"></script>') &&
-  documentHtml.includes('<script src="./app.js?v=52"></script>') &&
+assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css?v=53">') &&
+  documentHtml.includes('<script src="./food-data.js?v=53"></script>') &&
+  documentHtml.includes('<script src="./app.js?v=53"></script>') &&
   !/<script>/.test(documentHtml),
   'application CSS and JavaScript are externalized');
 assert(documentHtml.includes('Content-Security-Policy') && documentHtml.includes("script-src 'self'") &&
@@ -161,7 +161,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext('let __seed=123456789; Math.random=()=>((__seed=Math.imul(__seed,1664525)+1013904223>>>0)/4294967296);', context);
-vm.runInContext(core + '\nglobalThis.api = {state, PRODUCTS, MEAL_COMPS, PRESETS, escHtml, sanitizeTime, sanitizeTimes, sanitizeCustomProduct, addCustomProduct, removeCustomProducts, applyPortableState, excludedSet, migrateExclusionState, migrateSettings, setPresetState, setManualExclusion, sanitizeProfile, calculationAge, activityFactor, calcTargets, calcWeight, categoryMatches, dietAllows, pool, selectList, menuPoolReport, medicalSafety, generationBlockReason, safeGenWeek, calcDay, genWeek, enforceWeeklyProductLimits, gramBounds, portionUnit, dayScore, simpleFitCandidates, simpleFitScore, fitSimpleDay, qualityNutrients, qualityLimits, forecastRange, expectedWeightAt, normalizeWeightEntries, normalizeCheckins, recentCheckin, rollingWeightPoints, robustWeeklyRate, weightFeedback, swapAlternatives, applyClientSwap};', context);
+vm.runInContext(core + '\nglobalThis.api = {state, PRODUCTS, MEAL_COMPS, PRESETS, escHtml, sanitizeTime, sanitizeTimes, sanitizeCustomProduct, addCustomProduct, removeCustomProducts, applyPortableState, excludedSet, migrateExclusionState, migrateSettings, setPresetState, setManualExclusion, sanitizeProfile, calculationAge, activityFactor, calcTargets, calcWeight, categoryMatches, dietAllows, pool, selectList, menuPoolReport, medicalSafety, generationBlockReason, safeGenWeek, calcDay, genWeek, genMealForDay, enforceWeeklyProductLimits, gramBounds, portionUnit, dayScore, simpleFitCandidates, simpleFitScore, fitSimpleDay, qualityNutrients, qualityLimits, forecastRange, expectedWeightAt, normalizeWeightEntries, normalizeCheckins, recentCheckin, rollingWeightPoints, robustWeeklyRate, weightFeedback, swapAlternatives, applyClientSwap, recommendedForSlot, mealIdeaTip, goalRecommendations};', context);
 
 const a = context.api;
 const reset = () => {
@@ -699,6 +699,42 @@ assert(hiKpfPass / hiDays >= 0.95, 'high-calorie (~3875 kcal) gain menu meets kc
 for(const key of ['k','p','f','c'])
   assert(hiCounts[key] / hiDays >= 0.95, 'high-calorie (~3875 kcal) ' + key + ' meets 95% floor (' + hiCounts[key] + '/' + hiDays + ')');
 assert(documentHtml.includes('id="sCustomTdee"') && app.includes("class=\"btn wa-apply\""), 'optional calibration field and one-click apply control exist');
+
+/* Expanded foods/dishes, smart recommendations, and single-meal regen */
+reset();
+for (const id of ['p41','p42','c33','d18','d19','f28','f29','v39','v40','r34']) {
+  assert(a.PRODUCTS.some(p => p.i === id), 'new everyday product exists: ' + id);
+}
+for (let m = 19; m <= 31; m++) {
+  const id = 'm' + m;
+  const item = a.PRODUCTS.find(p => p.i === id);
+  assert(item && item.dish === 1 && item.rc, 'new prepared dish has recipe: ' + id);
+}
+assert(!a.pool('protein').some(p => p.i === 'p41'), 'whey protein stays manualOnly in automatic generation');
+assert(a.selectList('protein').some(p => p.i === 'p41'), 'whey protein is selectable manually');
+a.state.profile.diet = 'vegan';
+assert(a.selectList('protein').some(p => p.i === 'd19'), 'unsweetened oat drink is manually selectable on a vegan diet');
+assert(a.dietAllows(a.PRODUCTS.find(p => p.i === 'm29')), 'vegetable cream soup is allowed on a vegan diet');
+assert(a.goalRecommendations(a.calcDay(0), a.calcTargets()).some(txt => /B12/.test(txt)), 'vegan goal recommendations mention micronutrients');
+
+reset();
+a.genWeek();
+const built0 = a.calcDay(0);
+const slotRecs = a.recommendedForSlot(built0, 2, 0, 4);
+assert(slotRecs.length > 0 && slotRecs.length <= 4, 'recommendedForSlot returns up to 4 candidates');
+assert(new Set(slotRecs.map(r => r.p.i)).size === slotRecs.length, 'recommendations are deduplicated');
+const curLunchProt = built0.meals[2].items[0].p.i;
+assert(!slotRecs.some(r => r.p.i === curLunchProt), 'recommendations exclude current food');
+assert(slotRecs.every(r => r.g > 0 && r.reason), 'recommendations include positive portion and reason');
+
+const beforeOtherMeal = JSON.stringify(a.state.days[0][0]);
+const regened = a.genMealForDay(0, 2);
+assert.equal(regened, true, 'genMealForDay regenerates a single meal');
+assert.equal(JSON.stringify(a.state.days[0][0]), beforeOtherMeal, 'genMealForDay leaves other meals untouched');
+assert(typeof a.mealIdeaTip(a.calcDay(0).meals[2]) === 'string', 'mealIdeaTip returns a string tip');
+assert(a.goalRecommendations(a.calcDay(0), a.calcTargets()).length >= 2, 'goalRecommendations returns multiple practical tips');
+assert(documentHtml.includes('id="productPickerFilters"') && app.includes('class="swap-more"') && app.includes('class="meal-regen pro-only"'),
+  'picker filters, extended client swaps, and single-meal regen controls exist');
 
 /* Keep the long simulation reproducible even when focused tests above add generators. */
 vm.runInContext('__seed=123456789', context);

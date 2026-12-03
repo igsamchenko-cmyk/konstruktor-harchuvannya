@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Expanded the built-in catalog to 258 entries (+10 everyday grocery staples such as whey protein, lightly salted salmon, mozzarella, feta, oat milk, whole-grain tortilla, cherry tomatoes, arugula/iceberg, blueberries, and 3.2% milk; +13 everyday Ukrainian prepared dishes with recipes such as vegetable omelet, shakshuka, oat-egg crepe, lazy dumplings, chicken tomato pasta, buckwheat with braised meat, braised cabbage with chicken, meatballs, baked hake, steamed fish patties, vegetable cream soup, Greek salad, and tuna-egg salad).
+- Upgraded `#productPicker` with a `Recommended for this meal` top section (showing macro breakdown, context reason tags, and slot-adjusted portions), quick filter chips (`All`, `No cook`, `High protein`, `Light / fiber`, `Dishes`), and extended client-mode substitutions (`More options…`).
+- Added single-meal regeneration (`🎲` button on each meal card), one-line contextual meal preparation tips, and a collapsed goal/menu recommendations disclosure inside the daily summary; bumped offline cache to `v53`.
 - Recalibrated `activityFactor` (`1.25–2.10` with piecewise curve for high daily step counts and training), added an `+8%` athletic BMR adjustment when `muscular` is enabled, and raised high-calorie portion scaling (`PORTION_SCALE` up to `2.3`, `650 g` scalable cap) for 3,800–4,200 kcal plans.
 - Added an optional `customTdee` calibration input (`#sCustomTdee`, tucked inside collapsed `#personalSettings` to keep Step 1 uncluttered) and a one-click `Apply` button on Step 5 adaptive feedback.
 - Fixed reachability for all dairy products (manual selection for milk, kefir, ryazhanka, yogurt, sour cream, and cream), reclassified sweet curd mass (`d13`) as a sweet, opened `vp07`–`vp12` and plant-based dishes (`m02`, `m13`, `m16`) where appropriate, fixed dark chocolate (`s01`) on vegan diets, and added missing gluten exclusions on cheesecake (`s11`) and Kinder Bueno (`s42`).
