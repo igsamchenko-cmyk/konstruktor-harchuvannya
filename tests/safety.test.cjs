@@ -19,9 +19,9 @@ const progressEnd = app.indexOf('/* ============ ВИКЛЮЧЕННЯ: РЕНД�
 assert(progressStart>0&&progressEnd>progressStart,'progress render source is discoverable');
 const progressRender = app.slice(progressStart,progressEnd);
 const ids = [...documentHtml.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
-assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css?v=53">') &&
-  documentHtml.includes('<script src="./food-data.js?v=53"></script>') &&
-  documentHtml.includes('<script src="./app.js?v=53"></script>') &&
+assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css?v=54">') &&
+  documentHtml.includes('<script src="./food-data.js?v=54"></script>') &&
+  documentHtml.includes('<script src="./app.js?v=54"></script>') &&
   !/<script>/.test(documentHtml),
   'application CSS and JavaScript are externalized');
 assert(documentHtml.includes('Content-Security-Policy') && documentHtml.includes("script-src 'self'") &&
@@ -735,6 +735,48 @@ assert(typeof a.mealIdeaTip(a.calcDay(0).meals[2]) === 'string', 'mealIdeaTip re
 assert(a.goalRecommendations(a.calcDay(0), a.calcTargets()).length >= 2, 'goalRecommendations returns multiple practical tips');
 assert(documentHtml.includes('id="productPickerFilters"') && app.includes('class="swap-more"') && app.includes('class="meal-regen pro-only"'),
   'picker filters, extended client swaps, and single-meal regen controls exist');
+
+const i18nSource = readRepo('i18n.js');
+assert(documentHtml.includes('>Вирівняти БЖВ дня</button>') && i18nSource.includes("'Вирівняти БЖВ дня':'Balance day macros'"),
+  'macro balancer button is clearly named in Ukrainian and English');
+assert(app.includes("fitBox.style.display = fitBox.innerHTML ? 'block' : 'none';"),
+  'autoFitMsg feedback banner explicitly sets display:block when populated');
+reset();
+assert(!a.simpleFitCandidates('carb', 'c04', 'b').some(p => p.i === 'c11'),
+  'breakfast macro balancing excludes boiled potatoes');
+assert(a.simpleFitCandidates('carb', 'c04', 'b').every(p => p.brk || p.i === 'c04'),
+  'breakfast carb balancing uses breakfast-suitable items');
+assert(a.simpleFitCandidates('fat', 'f04', 's1').every(p => !p.oil) &&
+  a.simpleFitCandidates('fat', 'f04', 'b').every(p => !p.oil),
+  'breakfast and snack fat balancing never introduces cooking oils or butter');
+reset();
+a.genWeek();
+for (const meal of a.state.days[0]) {
+  meal.forEach((comp, ci) => {
+    if (a.MEAL_COMPS[comp.mealId][ci].cat === 'protein') {
+      comp.prodId = 'p04';
+      comp.customG = 40;
+    }
+  });
+}
+const fitCustomBefore = a.calcDay(0);
+const fitCustomRes = a.fitSimpleDay(0);
+assert(fitCustomRes.changed, 'fitSimpleDay repairs manually reduced non-staple protein portions');
+const lunchP04 = a.state.days[0].flat().find(c => c.mealId === 'l' && c.prodId === 'p04');
+const dinnerP04 = a.state.days[0].flat().find(c => c.mealId === 'd' && c.prodId === 'p04');
+assert(lunchP04 || dinnerP04, 'fitSimpleDay keeps existing veal p04 instead of replacing all slots');
+assert((lunchP04 && lunchP04.customG > 40) || (dinnerP04 && dinnerP04.customG > 40),
+  'fitSimpleDay increases under-portioned p04 in place');
+assert(a.simpleFitScore(a.calcDay(0), a.calcTargets()) < a.simpleFitScore(fitCustomBefore, a.calcTargets()),
+  'fitSimpleDay lowers deviation score after in-place portion adjustment');
+for (const meal of a.calcDay(0).meals) {
+  if (meal.def.id !== 'l' && meal.def.id !== 'd') {
+    assert(!meal.items.some(it => it.p.oil), 'fitSimpleDay never leaves oils in ' + meal.def.id);
+  }
+  if (meal.def.id === 'b') {
+    assert(!meal.items.some(it => it.p.i === 'c11'), 'fitSimpleDay never puts boiled potatoes in breakfast');
+  }
+}
 
 /* Keep the long simulation reproducible even when focused tests above add generators. */
 vm.runInContext('__seed=123456789', context);

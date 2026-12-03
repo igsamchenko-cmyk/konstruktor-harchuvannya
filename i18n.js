@@ -67,11 +67,11 @@ Object.assign(E,{
 });
 Object.assign(E,{
   'Підказки балансу':'Balance hints',
-  'Дотягнути простими продуктами':'Balance with simple foods',
-  'М’яко дотягнути поточний день звичними продуктами':'Gently balance the current day with familiar foods',
-  'Дотягнуто простими продуктами.':'Balanced with simple foods.',
-  'День уже близько до норми.':'The day is already close to target.',
-  'Прості продукти або впираються в межі порцій, або не дадуть кращого балансу без ширшої перебудови меню.':'Simple foods either hit portion limits or will not improve the balance without a broader menu rebuild.',
+  'Вирівняти БЖВ дня':'Balance day macros',
+  'Підкоригувати порції або замінити окремі позиції базовими продуктами, щоб день точніше влучив у норму':'Adjust portions or swap individual items with everyday staples to bring the day closer to targets',
+  'Баланс дня вирівняно.':'Day macros balanced.',
+  'День уже збалансований.':'The day is already balanced.',
+  'Порції вже близькі до норми — точкові правки не дадуть відчутно кращого результату без зміни всього дня.':'Portions are already close to targets — small tweaks will not meaningfully improve the balance without rebuilding the day.',
   'Найбільше відхилення:':'Largest deviation:',
   'Порція':'Portion',
   'Баланс дня тримається красиво':'The day is nicely balanced',

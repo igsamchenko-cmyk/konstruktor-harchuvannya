@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Renamed `#btnAutoFit` to **«Вирівняти БЖВ дня»** (`Balance day macros`) with clearer status messaging, fixed `#autoFitMsg` banner visibility (`display: block` when populated), prevented oils in breakfast/snacks and boiled potatoes in breakfast inside `simpleFitCandidates()`, prioritized in-place gram adjustments before staple swaps in `fitSimpleDay()`, and bumped offline cache to `v54`.
+
 - Expanded the built-in catalog to 258 entries (+10 everyday grocery staples such as whey protein, lightly salted salmon, mozzarella, feta, oat milk, whole-grain tortilla, cherry tomatoes, arugula/iceberg, blueberries, and 3.2% milk; +13 everyday Ukrainian prepared dishes with recipes such as vegetable omelet, shakshuka, oat-egg crepe, lazy dumplings, chicken tomato pasta, buckwheat with braised meat, braised cabbage with chicken, meatballs, baked hake, steamed fish patties, vegetable cream soup, Greek salad, and tuna-egg salad).
 - Upgraded `#productPicker` with a `Recommended for this meal` top section (showing macro breakdown, context reason tags, and slot-adjusted portions), quick filter chips (`All`, `No cook`, `High protein`, `Light / fiber`, `Dishes`), and extended client-mode substitutions (`More options…`).
 - Added single-meal regeneration (`🎲` button on each meal card), one-line contextual meal preparation tips, and a collapsed goal/menu recommendations disclosure inside the daily summary; bumped offline cache to `v53`.

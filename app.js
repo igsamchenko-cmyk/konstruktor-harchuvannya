@@ -1144,8 +1144,9 @@ const SIMPLE_FIT_IDS = {
   sweet:['s01','s07','s20','s21','s23']
 };
 const SIMPLE_FIT_CATS = new Set(['fat','carb','protein','snackProtein','sweet']);
-function simpleFitCandidates(cat, keepId){
-  const allowed = selectList(cat, keepId).filter(p=>!p.dish&&!p.season&&!p.manualOnly);
+function simpleFitCandidates(cat, keepId, mealId=null){
+  const allowed = selectList(cat, keepId).filter(p=>!p.dish&&!p.season&&!p.manualOnly
+    &&(!p.veganOnly || state.profile.diet==='vegan' || p.i===keepId));
   const ids = SIMPLE_FIT_IDS[cat] || [];
   const picked = [];
   for(const id of ids){
@@ -1154,7 +1155,16 @@ function simpleFitCandidates(cat, keepId){
   }
   const current = allowed.find(p=>p.i===keepId);
   if(current && ids.includes(current.i) && !picked.some(p=>p.i===current.i)) picked.unshift(current);
-  return picked.slice(0,6);
+  let out = picked;
+  if(mealId==='b' && (cat==='carb' || cat==='protein')){
+    const brk = out.filter(p=>p.brk || p.i===keepId);
+    if(brk.length>=2) out = brk;
+  }
+  if(cat==='fat' && mealId && mealId!=='l' && mealId!=='d'){
+    const noOil = out.filter(p=>!p.oil || p.i===keepId);
+    if(noOil.length>=1) out = noOil;
+  }
+  return out.slice(0,6);
 }
 function simpleFitPortion(p, g, lo, hi){
   let x = Math.min(hi, Math.max(lo, g));
@@ -1193,29 +1203,50 @@ function simpleFitDistance(day, t){
     .sort((a,b)=>b.d-a.d)[0];
   return worst ? `${worst.n} ${Math.round(worst.d)}%` : '0%';
 }
+function fitSimpleMaxDev(day, t){
+  return Math.max(
+    Math.abs(day.tot.k-t.kcal)/Math.max(1,t.kcal),
+    Math.abs(day.tot.p-t.prot)/Math.max(1,t.prot),
+    Math.abs(day.tot.f-t.fat)/Math.max(1,t.fat),
+    Math.abs(day.tot.c-t.carb)/Math.max(1,t.carb)
+  );
+}
 function fitSimpleDay(di=state.activeDay){
   const reason = generationBlockReason();
   if(reason) return {changed:false, reason};
   ensureDays();
   const t = calcTargets(), before = calcDay(di);
   const beforeScore = simpleFitScore(before,t), ops = [];
+  if(beforeScore < 0.003 && fitSimpleMaxDev(before, t) <= 0.03 && mealProteinPenalty(before, t) === 0){
+    return {changed:false, before, after:before, ops:[], beforeScore, afterScore:beforeScore};
+  }
   for(let pass=0; pass<8; pass++){
     const current = calcDay(di);
-    let best = {score:simpleFitScore(current,t)};
-    for(let mi=0; mi<current.meals.length; mi++) for(let ci=0; ci<current.meals[mi].items.length; ci++){
-      const it = current.meals[mi].items[ci], comp = state.days[di] && state.days[di][mi] && state.days[di][mi][ci];
-      if(!comp || !SIMPLE_FIT_CATS.has(it.tpl.cat)) continue;
-      for(const p of simpleFitCandidates(it.tpl.cat,it.p.i)){
-        const [lo,hi] = gramBounds(p);
-        const kcal = it.g*it.p.k/100;
-        const base = p.i===it.p.i ? it.g : kcal/Math.max(1,p.k)*100;
-        for(const g of simpleFitPortions(p,base,lo,hi,it.tpl.cat)){
-          if(p.i===it.p.i && Math.abs(g-it.g)<0.5) continue;
-          const test = cloneDay(state.days[di]);
-          test[mi][ci] = {...test[mi][ci], prodId:p.i, customG:g};
-          const built = buildDay(test,t);
-          const sc = simpleFitScore(built,t);
-          if(sc < best.score - 0.00005) best = {score:sc,mi,ci,p,g,oldP:it.p,oldG:it.g};
+    const curScore = simpleFitScore(current,t);
+    if(curScore < 0.0025 && fitSimpleMaxDev(current, t) <= 0.03 && mealProteinPenalty(current, t) === 0) break;
+    let best = {score:curScore, effScore:curScore};
+    for(let mi=0; mi<current.meals.length; mi++){
+      const mealId = current.meals[mi].def.id;
+      for(let ci=0; ci<current.meals[mi].items.length; ci++){
+        const it = current.meals[mi].items[ci], slotIdx = it.ci;
+        const comp = state.days[di] && state.days[di][mi] && state.days[di][mi][slotIdx];
+        if(!comp || !SIMPLE_FIT_CATS.has(it.tpl.cat)) continue;
+        const cands = [it.p, ...simpleFitCandidates(it.tpl.cat, it.p.i, mealId).filter(p=>p.i!==it.p.i)];
+        for(const p of cands){
+          const [lo,hi] = gramBounds(p);
+          const kcal = it.g*it.p.k/100;
+          const base = p.i===it.p.i ? it.g : kcal/Math.max(1,p.k)*100;
+          const swapPen = p.i===it.p.i ? 0 : 0.0025;
+          for(const g of simpleFitPortions(p,base,lo,hi,it.tpl.cat)){
+            if(p.i===it.p.i && Math.abs(g-it.g)<0.5) continue;
+            const test = cloneDay(state.days[di]);
+            test[mi][slotIdx] = {...test[mi][slotIdx], prodId:p.i, customG:g};
+            const built = buildDay(test,t);
+            const sc = simpleFitScore(built,t);
+            if(sc < curScore - 0.00015 && sc + swapPen < best.effScore - 0.00015){
+              best = {score:sc, effScore:sc+swapPen, mi, ci:slotIdx, p, g, oldP:it.p, oldG:it.g};
+            }
+          }
         }
       }
     }
@@ -1225,18 +1256,22 @@ function fitSimpleDay(di=state.activeDay){
     ops.push(best);
   }
   const after = calcDay(di), afterScore = simpleFitScore(after,t);
-  return {changed:afterScore < beforeScore - 0.00005, before, after, ops, beforeScore, afterScore};
+  return {changed:afterScore < beforeScore - 0.00015 && ops.length>0, before, after, ops, beforeScore, afterScore};
 }
 function autoFitSimpleDay(){
   const res = fitSimpleDay(state.activeDay);
   if(res.reason){ alert(res.reason); return; }
-  const box = byId('autoFitMsg');
-  if(!res.changed || !res.ops.length){
-    state.ui.autoFitMsg = {day:state.activeDay, html:'<b>День уже близько до норми.</b> Прості продукти або впираються в межі порцій, або не дадуть кращого балансу без ширшої перебудови меню.'};
+  const bySlot = new Map();
+  for(const op of res.ops){
+    const key = op.mi+':'+op.ci;
+    const prev = bySlot.get(key);
+    bySlot.set(key, prev ? {...op, oldP:prev.oldP, oldG:prev.oldG} : op);
+  }
+  const effectiveOps = [...bySlot.values()].filter(op=>!(op.p.i===op.oldP.i && Math.abs(op.g-op.oldG)<0.5));
+  if(!res.changed || !effectiveOps.length){
+    state.ui.autoFitMsg = {day:state.activeDay, html:'<b>День уже збалансований.</b> Порції вже близькі до норми — точкові правки не дадуть відчутно кращого результату без зміни всього дня.'};
   }else{
-    const lastBySlot = new Map();
-    for(const op of res.ops) lastBySlot.set(op.mi+':'+op.ci,op);
-    const moves = [...lastBySlot.values()].slice(0,4).map(op=>{
+    const moves = effectiveOps.slice(0,4).map(op=>{
       const unit = portionUnit(op.p);
       const prefix = op.p.i===op.oldP.i ? '' : `${escHtml(op.oldP.n)} → `;
       const diff = op.p.i===op.oldP.i ? op.g-op.oldG : op.g;
@@ -1244,7 +1279,7 @@ function autoFitSimpleDay(){
       return `${prefix}${escHtml(op.p.n)} ${fmt(op.g)} ${unit}${signed}`;
     }).join('; ');
     state.ui.autoFitMsg = {day:state.activeDay,
-      html:`<b>Дотягнуто простими продуктами.</b> ${moves}. Найбільше відхилення: ${simpleFitDistance(res.before,calcTargets())} → ${simpleFitDistance(res.after,calcTargets())}.`};
+      html:`<b>Баланс дня вирівняно.</b> ${moves}. Найбільше відхилення: ${simpleFitDistance(res.before,calcTargets())} → ${simpleFitDistance(res.after,calcTargets())}.`};
   }
   renderDay(); renderShop();
 }
@@ -2010,7 +2045,7 @@ function renderDay(){
   const fitBox = byId('autoFitMsg'), fitMsg = state.ui && state.ui.autoFitMsg;
   if(fitBox){
     fitBox.innerHTML = fitMsg && fitMsg.day===state.activeDay && !cl ? fitMsg.html : '';
-    fitBox.style.display = fitBox.innerHTML ? '' : 'none';
+    fitBox.style.display = fitBox.innerHTML ? 'block' : 'none';
   }
 
   const batch = state.settings.weekMode==='batch';
