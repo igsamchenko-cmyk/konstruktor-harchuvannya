@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recalibrated `activityFactor` (`1.25–2.10` with piecewise curve for high daily step counts and training), added an `+8%` athletic BMR adjustment when `muscular` is enabled, and raised high-calorie portion scaling (`PORTION_SCALE` up to `2.3`, `650 g` scalable cap) for 3,800–4,200 kcal plans.
+- Added an optional `customTdee` calibration input (`#sCustomTdee`, tucked inside collapsed `#personalSettings` to keep Step 1 uncluttered) and a one-click `Apply` button on Step 5 adaptive feedback.
 - Fixed reachability for all dairy products (manual selection for milk, kefir, ryazhanka, yogurt, sour cream, and cream), reclassified sweet curd mass (`d13`) as a sweet, opened `vp07`–`vp12` and plant-based dishes (`m02`, `m13`, `m16`) where appropriate, fixed dark chocolate (`s01`) on vegan diets, and added missing gluten exclusions on cheesecake (`s11`) and Kinder Bueno (`s42`).
 - Added diet type, fiber, and unit selection to the custom-product form, and aligned `sanitizeCustomProduct` bounds (`950` kcal, proper `cb` fallback).
 - Enforced `maxPerWeek` product limits across single-day duplicates, day regeneration, and copy-day-to-week actions.

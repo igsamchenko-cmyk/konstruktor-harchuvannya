@@ -19,9 +19,9 @@ const progressEnd = app.indexOf('/* ============ ВИКЛЮЧЕННЯ: РЕНД�
 assert(progressStart>0&&progressEnd>progressStart,'progress render source is discoverable');
 const progressRender = app.slice(progressStart,progressEnd);
 const ids = [...documentHtml.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
-assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css?v=51">') &&
-  documentHtml.includes('<script src="./food-data.js?v=51"></script>') &&
-  documentHtml.includes('<script src="./app.js?v=51"></script>') &&
+assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css?v=52">') &&
+  documentHtml.includes('<script src="./food-data.js?v=52"></script>') &&
+  documentHtml.includes('<script src="./app.js?v=52"></script>') &&
   !/<script>/.test(documentHtml),
   'application CSS and JavaScript are externalized');
 assert(documentHtml.includes('Content-Security-Policy') && documentHtml.includes("script-src 'self'") &&
@@ -161,7 +161,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext('let __seed=123456789; Math.random=()=>((__seed=Math.imul(__seed,1664525)+1013904223>>>0)/4294967296);', context);
-vm.runInContext(core + '\nglobalThis.api = {state, PRODUCTS, MEAL_COMPS, PRESETS, escHtml, sanitizeTime, sanitizeTimes, sanitizeCustomProduct, addCustomProduct, removeCustomProducts, applyPortableState, excludedSet, migrateExclusionState, migrateSettings, setPresetState, setManualExclusion, sanitizeProfile, calculationAge, calcTargets, calcWeight, categoryMatches, dietAllows, pool, selectList, menuPoolReport, medicalSafety, generationBlockReason, safeGenWeek, calcDay, genWeek, enforceWeeklyProductLimits, gramBounds, portionUnit, dayScore, simpleFitCandidates, simpleFitScore, fitSimpleDay, qualityNutrients, qualityLimits, forecastRange, expectedWeightAt, normalizeWeightEntries, normalizeCheckins, recentCheckin, rollingWeightPoints, robustWeeklyRate, weightFeedback, swapAlternatives, applyClientSwap};', context);
+vm.runInContext(core + '\nglobalThis.api = {state, PRODUCTS, MEAL_COMPS, PRESETS, escHtml, sanitizeTime, sanitizeTimes, sanitizeCustomProduct, addCustomProduct, removeCustomProducts, applyPortableState, excludedSet, migrateExclusionState, migrateSettings, setPresetState, setManualExclusion, sanitizeProfile, calculationAge, activityFactor, calcTargets, calcWeight, categoryMatches, dietAllows, pool, selectList, menuPoolReport, medicalSafety, generationBlockReason, safeGenWeek, calcDay, genWeek, enforceWeeklyProductLimits, gramBounds, portionUnit, dayScore, simpleFitCandidates, simpleFitScore, fitSimpleDay, qualityNutrients, qualityLimits, forecastRange, expectedWeightAt, normalizeWeightEntries, normalizeCheckins, recentCheckin, rollingWeightPoints, robustWeeklyRate, weightFeedback, swapAlternatives, applyClientSwap};', context);
 
 const a = context.api;
 const reset = () => {
@@ -649,6 +649,56 @@ assert(app.includes('async function decompressWithLimit('), 'hash decompression 
 assert(css.includes('body[data-locked="true"] #personalSettings{display:none !important}'), 'locked client mode hides personalSettings');
 assert(css.includes('grid-template-columns:repeat(5,1fr)'), 'desktop stat tiles use a 5-column grid');
 assert(documentHtml.includes('id="btnCopyShop"') && app.includes('function shoppingListText()'), 'shopping list text copy feature exists');
+
+/* Energy model, athletic BMR, and customTdee calibration tests */
+reset();
+Object.assign(a.state.profile, {sex:'m', age:39, height:174, weight:86.7, muscular:false, lifestyle:0.26, training:0.10, goal:'gain'});
+const nonMusc = a.calcTargets();
+a.state.profile.muscular = true;
+const musc = a.calcTargets();
+assert(musc.bmr >= Math.round(nonMusc.bmrBase * 1.075), 'athletic build applies +8% BMR adjustment');
+assert(musc.tdee >= 3200 && musc.tdee <= 3600, 'active muscular male TDEE is realistic (got ' + musc.tdee + ')');
+assert.equal(musc.tdeeCalibrated, false, 'uncalibrated profile uses formula TDEE');
+
+a.state.settings.customTdee = 3500;
+a.migrateSettings();
+const calTarget = a.calcTargets();
+assert.equal(calTarget.tdee, 3500, 'customTdee overrides formula TDEE');
+assert.equal(calTarget.tdeeCalibrated, true, 'tdeeCalibrated flag reflects customTdee');
+assert(calTarget.kcal > 3650 && calTarget.kcal < 3850, 'gain surplus builds on calibrated TDEE');
+
+a.applyPortableState({v:2, profile:{sex:'m',age:39,height:174,weight:86.7,muscular:true,goal:'gain'}, settings:{customTdee:3600, meals:4}, days:[]});
+assert.equal(a.state.settings.customTdee, 3600, 'customTdee survives JSON import');
+a.applyPortableState({v:2, profile:{age:30}, settings:{customTdee:99999}, days:[]});
+assert.equal(a.state.settings.customTdee, 6500, 'customTdee is clamped to upper bound on import');
+a.applyPortableState({v:2, profile:{age:30}, settings:{customTdee:200}, days:[]});
+assert.equal(a.state.settings.customTdee, null, 'too-small customTdee is cleared on import');
+
+reset();
+Object.assign(a.state.profile, {sex:'m', age:39, height:174, weight:86.7, muscular:true, lifestyle:0.26, training:0.10, goal:'gain'});
+a.state.settings.customTdee = 3600;
+a.state.settings.gainRate = 0.25;
+let hiDays = 0, hiKpfPass = 0;
+const hiCounts = {k:0, p:0, f:0, c:0};
+for(let w=0; w<10; w++){
+  a.genWeek();
+  for(let d=0; d<7; d++){
+    const day = a.calcDay(d), tgt = day.targets;
+    if(['k','p','f'].every(key=>{
+      const want = key==='k'?tgt.kcal:key==='p'?tgt.prot:tgt.fat;
+      return close(day.tot[key], want, want*0.10);
+    })) hiKpfPass++;
+    for(const key of ['k','p','f','c']){
+      const want = key==='k'?tgt.kcal:key==='p'?tgt.prot:key==='f'?tgt.fat:tgt.carb;
+      if(close(day.tot[key], want, want*0.10)) hiCounts[key]++;
+    }
+    hiDays++;
+  }
+}
+assert(hiKpfPass / hiDays >= 0.95, 'high-calorie (~3875 kcal) gain menu meets kcal/P/F tolerances (' + hiKpfPass + '/' + hiDays + ')');
+for(const key of ['k','p','f','c'])
+  assert(hiCounts[key] / hiDays >= 0.95, 'high-calorie (~3875 kcal) ' + key + ' meets 95% floor (' + hiCounts[key] + '/' + hiDays + ')');
+assert(documentHtml.includes('id="sCustomTdee"') && app.includes("class=\"btn wa-apply\""), 'optional calibration field and one-click apply control exist');
 
 /* Keep the long simulation reproducible even when focused tests above add generators. */
 vm.runInContext('__seed=123456789', context);

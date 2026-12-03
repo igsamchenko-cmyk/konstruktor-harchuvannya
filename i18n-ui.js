@@ -33,5 +33,10 @@ Object.assign(window.NUTRI_EN,{
   "Скопіюйте список покупок:": "Copy the shopping list:",
   "Раціон": "Diet type",
   "Одиниця": "Unit",
-  "мл (напій)": "ml (drink)"
+  "мл (напій)": "ml (drink)",
+  "Фактична підтримка, ккал": "Actual maintenance, kcal",
+  "Залиште порожнім для формули або вкажіть реальну підтримку з досвіду.": "Leave empty to use the equation, or enter your observed maintenance calories.",
+  "Авто": "Auto",
+  "Застосувати": "Apply",
+  "підтримка відкалібрована:": "calibrated maintenance:"
 });

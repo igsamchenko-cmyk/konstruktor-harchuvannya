@@ -39,10 +39,12 @@ let PORTION_SCALE = 1;   /* росте для висококалорійних �
 const SCALABLE = {carb:1, protein:1, dish:1, dairy:1};
 function gramBounds(p){
   const [lo,hi] = rawBounds(p);
-  const sc = SCALABLE[p.dish ? 'dish' : p.c] ? PORTION_SCALE : 1;
+  const scalable = !!SCALABLE[p.dish ? 'dish' : p.c];
+  const sc = scalable ? PORTION_SCALE : 1;
   if(state.settings.foodVolume==='compact' && !p.dish && (p.c==='veg' || (p.c==='fruit' && p.k<150)))
     return [Math.max(40,Math.round(lo*0.7)), Math.min(180,Math.round(hi*0.72))];
-  return [lo, Math.min(p.ml?750:500, Math.round(hi*sc))];  /* абсолютна стеля порції */
+  const cap = p.ml ? 750 : (scalable && PORTION_SCALE > 1.8 ? 650 : 500);
+  return [lo, Math.min(cap, Math.round(hi*sc))];  /* абсолютна стеля порції */
 }
 function rawBounds(p){
   if(p.gb) return p.gb;                              /* ручне уточнення */
@@ -160,7 +162,7 @@ const DEFAULT_STATE = () => ({
             health:{pregnancy:false,kidney:false,eatingDisorder:false,bariatric:false,diabetes:false,glp1:false} },
   settings:{ lossRate:0.35, gainRate:0.2, proteinPerKg:1.8, fatPct:27,
              meals:4, sweetPct:10, excluded:[], activePresets:[], manualExcluded:[], includedOverrides:[],
-             weekMode:'rot3', foodVolume:'normal', sodiumContext:'standard', times:[] },
+             weekMode:'rot3', foodVolume:'normal', sodiumContext:'standard', customTdee:null, times:[] },
   ui:{ mode:'pro', locked:false },
   note:'',          /* нотатка спеціаліста для клієнта */
   done:{},          /* відмічені прийоми: "день:прийом" -> true */
@@ -342,7 +344,7 @@ function importSettings(raw){
   if(raw.gainRate==null && raw.surplus!=null) state.settings.gainRate=null;
   if(!['activePresets','manualExcluded','includedOverrides'].every(key=>Array.isArray(raw[key]))) state.settings.activePresets=null;
   for(const key of ['lossRate','gainRate','deficit','surplus','proteinPerKg','fatPct','meals','sweetPct',
-    'excluded','activePresets','manualExcluded','includedOverrides','weekMode','foodVolume','sodiumContext','times'])
+    'excluded','activePresets','manualExcluded','includedOverrides','weekMode','foodVolume','sodiumContext','customTdee','times'])
     if(Object.prototype.hasOwnProperty.call(raw,key)) state.settings[key]=raw[key];
 }
 function sanitizeDone(raw){
@@ -564,17 +566,24 @@ function fixExcludedInDays(){
 }
 
 /* ============ РОЗРАХУНКИ ============ */
-/* Коефіцієнт активності = база 1.20 (сидячий базис: обмін + термічний ефект їжі
-   + мінімальний рух) + внесок побутового руху + внесок тренувань.
-   Внески рахуються з реальних витрат, а не з класичної таблиці Міффліна:
-   ~40 ккал на 1000 кроків понад базис і ~350 ккал за тренування, поділені на 7 днів.
-   Тому числа виходять нижчі за звичні множники 1.375/1.55/1.725 — ті помітно
-   завищують внесок тренувань (3 заняття на тиждень — це ~150 ккал на день,
-   а не 600). Діапазон: 1.20–1.75. */
+/* Коефіцієнт активності = база 1.25 (сидячий базис з урахуванням термічного ефекту їжі)
+   + нелінійно відкалібрований внесок побутового руху (0..0.50) + внесок тренувань (0..0.34).
+   Діапазон: 1.25–2.10, щоб не завищувати сидячий профіль і водночас коректніше
+   враховувати високий NEAT (12–16+ тис. кроків) та регулярні силові навантаження. */
+function mapCurve(x, pts){
+  if(x <= pts[0][0]) return pts[0][1];
+  for(let i=1; i<pts.length; i++){
+    const [x0,y0] = pts[i-1], [x1,y1] = pts[i];
+    if(x <= x1) return y0 + (x - x0) / (x1 - x0) * (y1 - y0);
+  }
+  return pts[pts.length-1][1];
+}
 function activityFactor(pr){
-  const life = pr.lifestyle!=null ? +pr.lifestyle : 0.08;
-  const tr   = pr.training!=null  ? +pr.training  : 0.10;
-  return Math.min(1.75, Math.round((1.20 + life + tr)*1000)/1000);
+  const lifeRaw = pr.lifestyle!=null ? +pr.lifestyle : 0.08;
+  const trRaw   = pr.training!=null  ? +pr.training  : 0.10;
+  const life = mapCurve(lifeRaw, [[0,0],[0.08,0.10],[0.17,0.22],[0.26,0.36],[0.33,0.50]]);
+  const tr   = mapCurve(trRaw,   [[0,0],[0.05,0.07],[0.10,0.15],[0.16,0.24],[0.22,0.34]]);
+  return Math.min(2.10, Math.round((1.25 + life + tr)*1000)/1000);
 }
 const KCAL_PER_KG = 7700;   /* енергоємність 1 кг жирової тканини */
 
@@ -619,8 +628,11 @@ function paceInfo(pr, s, tdee){
 function calculationAge(age){ return age===null ? 30 : Math.max(18,Math.min(90,age)); }
 function calcTargets(){
   const pr = sanitizeProfile(), s = state.settings;
-  const bmr = 10*pr.weight + 6.25*pr.height - 5*calculationAge(pr.age) + (pr.sex==='m' ? 5 : -161);
-  const tdee = bmr * activityFactor(pr);
+  const bmrBase = 10*pr.weight + 6.25*pr.height - 5*calculationAge(pr.age) + (pr.sex==='m' ? 5 : -161);
+  const bmr = pr.muscular ? bmrBase * 1.08 : bmrBase;
+  const estTdee = bmr * activityFactor(pr);
+  const tdeeCalibrated = s.customTdee != null && s.customTdee >= 1000 && s.customTdee <= 6500;
+  const tdee = tdeeCalibrated ? s.customTdee : estTdee;
   const pace = paceInfo(pr, s, tdee);
   let kcal = tdee*(1 + pace.dir*pace.pct/100);
   const minK = pr.sex==='m' ? 1500 : 1200;
@@ -656,14 +668,15 @@ function calcTargets(){
   const fib = Math.min(38, Math.max(25, Math.round(kcal/1000*14)));
   const realRate = pace.dir ? Math.abs(tdee-kcal)*7/KCAL_PER_KG : 0;
 
-  return { bmr:Math.round(bmr), tdee:Math.round(tdee), kcal:Math.round(kcal),
+  return { bmr:Math.round(bmr), bmrBase:Math.round(bmrBase), tdee:Math.round(tdee), estTdee:Math.round(estTdee), tdeeCalibrated, kcal:Math.round(kcal),
            prot, fat, carb, fib, clamped, belowBmr:kcal<bmr, fatLifted, fatMin, protTrimmed, proteinCapped, protMax,
            calcW:cw, adjusted, bmi:bmiOf(pr), pace, realRate };
 }
 /* міграція налаштувань зі старих збережень (v9: deficit/surplus у відсотках) */
 function migrateSettings(){
   const pr=state.profile, s=state.settings;
-  const bmr = 10*pr.weight + 6.25*pr.height - 5*calculationAge(pr.age) + (pr.sex==='m'?5:-161);
+  const bmrBase = 10*pr.weight + 6.25*pr.height - 5*calculationAge(pr.age) + (pr.sex==='m'?5:-161);
+  const bmr = pr.muscular ? bmrBase * 1.08 : bmrBase;
   const tdee = bmr*activityFactor(pr);
   if(s.lossRate==null)
     s.lossRate = Math.round((s.deficit!=null?s.deficit:17)/100*tdee*7/KCAL_PER_KG*10)/10;
@@ -678,6 +691,10 @@ function migrateSettings(){
   if(!WEEK_MODES[s.weekMode]) s.weekMode = 'rot3';
   if(!['normal','compact'].includes(s.foodVolume)) s.foodVolume = 'normal';
   if(!['standard','highSweat'].includes(s.sodiumContext)) s.sodiumContext = 'standard';
+  const rawCt = Number(String(s.customTdee ?? '').replace(',','.').trim());
+  s.customTdee = (s.customTdee==null || s.customTdee==='' || !Number.isFinite(rawCt) || rawCt<1000)
+    ? null
+    : Math.round(Math.min(6500, rawCt)/10)*10;
   s.times = sanitizeTimes(s.times);
   const safeIds = values => Array.isArray(values)
     ? [...new Set(values.filter(v=>typeof v==='string' && /^[A-Za-z0-9_-]{1,48}$/.test(v)))].slice(0,500) : [];
@@ -848,7 +865,8 @@ function dayScore(tot, t){
   const dna = Math.max(0, ((+tot.na||0) - limits.na)/limits.na);
   const dsf = Math.max(0, ((+tot.sf||0) - limits.sf)/limits.sf);
   const dsug = Math.max(0, ((+tot.sug||0) - limits.sug)/limits.sug);
-  return rel(tot.k,t.kcal,3) + rel(tot.p,t.prot,proteinWeight) + rel(tot.f,t.fat,2.6) + rel(tot.c,t.carb,1.6)
+  const carbWeight = t.carb*4/Math.max(1,t.kcal) > 0.50 ? 2.4 : 1.6;
+  return rel(tot.k,t.kcal,3) + rel(tot.p,t.prot,proteinWeight) + rel(tot.f,t.fat,2.6) + rel(tot.c,t.carb,carbWeight)
        + fibPenalty*dfb*dfb + 0.40*dna*dna + 0.45*dsf*dsf + 0.30*dsug*dsug;
 }
 
@@ -874,7 +892,7 @@ function adaptShares(mealId, t){
 }
 
 function buildDay(dayComps, t){
-  PORTION_SCALE = Math.min(1.8, Math.max(1, t.kcal/2000));
+  PORTION_SCALE = Math.min(2.3, Math.max(1, t.kcal/2000));
   const plan = getPlan();
   const meals = plan.map((m,mi)=>{
     const mealKcal = t.kcal*m.share;
@@ -943,6 +961,10 @@ function newComp(mealId, tplIdx, prevProdId){
   if(state.profile.diet==='vegan' && (tpl.cat==='protein' || tpl.cat==='snackProtein')){
     const dense = ps.filter(p=>p.p>=40);
     if(dense.length && Math.random()<0.70) ps = dense;
+  }
+  if(tpl.cat==='carb' && PORTION_SCALE>=1.65){
+    const denseCarbs = ps.filter(p=>p.k>=200);
+    if(denseCarbs.length>=3) ps = denseCarbs;
   }
   /* у перекуси та сніданок не підставляємо олію/масло — лише горіхи, насіння тощо */
   if(tpl.cat==='fat' && mealId!=='l' && mealId!=='d'){
@@ -1034,6 +1056,7 @@ function mealProteinPenalty(day, t){
 }
 function genDay(dayIdx, prevDay, weeklyUsage=null){
   const t = calcTargets();
+  PORTION_SCALE = Math.min(2.3, Math.max(1, t.kcal/2000));
   let best = null, bestScore = Infinity;
   const tries = state.profile.diet==='vegan' ? 100 : 90;
   for(let i=0;i<tries;i++){
@@ -1393,11 +1416,15 @@ function formulaHelp(t){
   const pr=sanitizeProfile(), age=calculationAge(pr.age);
   const sexUk=pr.sex==='m' ? '+ 5 (чоловік)' : '− 161 (жінка)';
   const sexEn=pr.sex==='m' ? '+ 5 (male)' : '− 161 (female)';
-  const formulaUk='10 × '+num1(pr.weight)+' кг + 6,25 × '+fmt(pr.height)+' см − 5 × '+fmt(age)+' років '+sexUk+' = '+fmt(t.bmr)+' ккал';
-  const formulaEn='10 × '+num1(pr.weight)+' kg + 6.25 × '+fmt(pr.height)+' cm − 5 × '+fmt(age)+' years '+sexEn+' = '+fmt(t.bmr)+' kcal';
+  const muscUk=pr.muscular ? ' × 1,08 (м’язова статура)' : '';
+  const muscEn=pr.muscular ? ' × 1.08 (athletic build)' : '';
+  const formulaUk='(10 × '+num1(pr.weight)+' кг + 6,25 × '+fmt(pr.height)+' см − 5 × '+fmt(age)+' років '+sexUk+')'+muscUk+' = '+fmt(t.bmr)+' ккал';
+  const formulaEn='(10 × '+num1(pr.weight)+' kg + 6.25 × '+fmt(pr.height)+' cm − 5 × '+fmt(age)+' years '+sexEn+')'+muscEn+' = '+fmt(t.bmr)+' kcal';
+  const calUk=t.tdeeCalibrated ? 'За формулою виходить ≈'+fmt(t.estTdee)+' ккал, але у налаштуваннях задана ваша фактична підтримка '+fmt(t.tdee)+' ккал' : 'Далі BMR множиться на коефіцієнт активності '+num2(activityFactor(pr))+' → приблизні добові витрати '+fmt(t.tdee)+' ккал';
+  const calEn=t.tdeeCalibrated ? 'The equation estimates ≈'+fmt(t.estTdee)+' kcal, overridden by your calibrated maintenance of '+fmt(t.tdee)+' kcal' : 'BMR is then multiplied by the activity factor '+num2(activityFactor(pr))+' → estimated daily expenditure '+fmt(t.tdee)+' kcal';
   return tr(
-    'BMR (Basal Metabolic Rate) — базальний обмін речовин. У застосунку це оцінка енергії, яку організм витрачає у спокої на дихання, кровообіг, роботу органів і підтримання температури. Формула Міффліна–Сан Жеора для цього профілю: '+formulaUk+'. Далі BMR множиться на коефіцієнт активності '+num2(activityFactor(pr))+' → приблизні добові витрати '+fmt(t.tdee)+' ккал; потім враховуються ціль і обраний темп → '+fmt(t.kcal)+' ккал. Це розрахункова оцінка, а не окрема ціль харчування чи абсолютна нижня межа.',
-    'BMR (Basal Metabolic Rate) estimates the energy your body uses at rest for breathing, circulation, organ function and temperature regulation. The Mifflin–St Jeor equation for this profile is: '+formulaEn+'. BMR is then multiplied by the activity factor '+num2(activityFactor(pr))+' → estimated daily expenditure '+fmt(t.tdee)+' kcal; the goal and selected rate then set '+fmt(t.kcal)+' kcal. This is a prediction, not a standalone calorie target or an absolute minimum.'
+    'BMR (Basal Metabolic Rate) — базальний обмін речовин. У застосунку це оцінка енергії, яку організм витрачає у спокої на дихання, кровообіг, роботу органів і підтримання температури. Формула Міффліна–Сан Жеора для цього профілю: '+formulaUk+'. '+calUk+'; потім враховуються ціль і обраний темп → '+fmt(t.kcal)+' ккал. Це розрахункова оцінка, а не окрема ціль харчування чи абсолютна нижня межа.',
+    'BMR (Basal Metabolic Rate) estimates the energy your body uses at rest for breathing, circulation, organ function and temperature regulation. The equation for this profile is: '+formulaEn+'. '+calEn+'; the goal and selected rate then set '+fmt(t.kcal)+' kcal. This is a prediction, not a standalone calorie target or an absolute minimum.'
   );
 }
 function qualityMetricHelp(kind,t,highSweat=false){
@@ -1530,12 +1557,12 @@ function renderTargets(){
     window.nutriT?nutriT('Як читати розподіл?','How to read this distribution?'):'Як читати розподіл?');
   renderBmi(t);
   const af = activityFactor(state.profile);
+  const ctEl = byId('sCustomTdee');
+  if(ctEl) ctEl.placeholder = `${window.nutriT ? nutriT('Авто','Auto') : 'Авто'} (≈ ${fmt(t.estTdee)} ${window.nutriT ? nutriT('ккал','kcal') : 'ккал'})`;
   byId('actNote').innerHTML =
-    `Коефіцієнт активності: <b>${af.toFixed(2).replace('.',window.nutriLanguage==='en'?'.':',')}</b> — рух протягом дня і тренування рахуються окремо, ` +
-    `з реальних витрат (≈40 ккал на 1000 кроків, ≈350 ккал за тренування). Тому значення нижчі за звичні ` +
-    `таблиці 1,375/1,55 — ті завищують внесок тренувань у 3–4 рази. ` +
-    `<span style="color:var(--muted)">Це стартова оцінка: через 2–3 тижні звірте з фактичною динамікою ваги ` +
-    `в розділі «Прогрес» і за потреби скоригуйте дефіцит або профіцит.</span>`;
+    `Коефіцієнт активності: <b>${af.toFixed(2).replace('.',window.nutriLanguage==='en'?'.':',')}</b> (діапазон 1,25–2,10) — рух протягом дня і тренування рахуються окремо` +
+    `${state.profile.muscular?', з +8% поправкою на виражену м’язову масу':''}. ` +
+    `<span style="color:var(--muted)">Якщо ви вже знаєте свою реальну підтримку з досвіду, її можна вказати в «Налаштуйте план під себе», або через 2–3 тижні відкалібрувати за трендом ваги в розділі «Прогрес».</span>`;
   if(medBlocked){
     for(const id of ['tKcal','tKcal2','tProt','tFat','tCarb','tFib']) byId(id).textContent = '—';
     for(const id of ['tKcalSub','tProtSub','tFatSub','tCarbSub','tFibSub','sBar','sLegend','tForecast','tWater','tFormulaNote'])
@@ -1584,7 +1611,9 @@ function renderTargets(){
   const pc = Math.round(t.pace.pct);
   const goals = {loss:`дефіцит ${pc}%`, maintain:'підтримка', gain:`профіцит ${pc}%`};
   byId('tFormulaNote').textContent =
-    `Формула Міффліна–Сан Жеора · активність ${num2(activityFactor(state.profile))} · ціль: ${goals[state.profile.goal]}` +
+    `Формула Міффліна–Сан Жеора${state.profile.muscular?' (+8% м’яз.)':''} · активність ${num2(activityFactor(state.profile))}` +
+    (t.tdeeCalibrated ? ` · підтримка відкалібрована: ${fmt(t.tdee)} ккал` : '') +
+    ` · ціль: ${goals[state.profile.goal]}` +
     ` · білок ${state.settings.proteinPerKg} г/кг${t.adjusted?' розрахункової ваги':''} · жири ${state.settings.fatPct}%` +
     ` · клітковина ${t.fib} г` +
     (state.settings.sweetPct ? ` · смаколики ${state.settings.sweetPct}%` : '');
@@ -2009,8 +2038,11 @@ function renderWeight(){
       Check-in показує високий голод, низьку енергію або погіршення тренувань. Не знижуйте калорії: оцініть сон, стрес, навантаження та самопочуття зі спеціалістом.</div>`;
     else{
       const verb=fb.adjustment>0?'підвищити':'знизити', amount=Math.abs(fb.adjustment);
+      const applyBtn=!(state.ui&&state.ui.locked)
+        ? ` <button type="button" class="btn wa-apply" data-delta="${fb.adjustment}">Застосувати (${fb.adjustment>0?'+':''}${fb.adjustment} ккал)</button>`
+        : '';
       adaptive=`<div class="wadapt warn"><div class="wa-head"><b>Темп відрізняється від запланованого</b>${rates}</div>
-        <div class="wa-action">Орієнтир для спеціаліста: <b>${verb} калорійність приблизно на ${amount} ккал/день</b>, потім спостерігати ще 2–3 тижні.</div>
+        <div class="wa-action">Орієнтир для спеціаліста: <b>${verb} калорійність приблизно на ${amount} ккал/день</b>, потім спостерігати ще 2–3 тижні.${applyBtn}</div>
         Перед корекцією звірте дотримання меню, кроки, тренування, сіль, цикл і однакові умови зважування. Застосунок нічого не змінює автоматично.</div>`;
     }
     if(fb.overFastLoss) adaptive += `<div class="wadapt bad"><div class="wa-head"><b>Темп схуднення зависокий</b>${rates}</div>
@@ -2261,7 +2293,7 @@ function syncFormFromState(){
     const lifes = [0,0.08,0.17,0.26,0.33], trs = [0,0.05,0.10,0.16,0.22];
     let best = {l:0.08, t:0.10, d:Infinity};
     for(const l of lifes) for(const t of trs){
-      const d = Math.abs(Math.min(1.75, 1.20+l+t) - old);
+      const d = Math.abs(activityFactor({lifestyle:l, training:t}) - old);
       if(d < best.d) best = {l, t, d};
     }
     pr.lifestyle = best.l; pr.training = best.t;
@@ -2283,6 +2315,10 @@ function syncFormFromState(){
     `<option value="${k}" ${k===s.weekMode?'selected':''}>${v.n}</option>`).join('');
   byId('sFoodVolume').value = s.foodVolume || 'normal';
   byId('sSodiumContext').value = s.sodiumContext || 'standard';
+  if(byId('sCustomTdee')){
+    byId('sCustomTdee').value = s.customTdee || '';
+    byId('sCustomTdee').placeholder = `${window.nutriT ? nutriT('Авто','Auto') : 'Авто'} (≈ ${fmt(calcTargets().estTdee)} ${window.nutriT ? nutriT('ккал','kcal') : 'ккал'})`;
+  }
   renderSodiumContextHint();
   byId('weekModeHint').textContent = (WEEK_MODES[s.weekMode]||WEEK_MODES.rot3).h;
   syncPersonalSettings();
@@ -2318,7 +2354,7 @@ function clientShareSettings(){
   const s=state.settings;
   return {lossRate:s.lossRate,gainRate:s.gainRate,proteinPerKg:s.proteinPerKg,fatPct:s.fatPct,
     meals:s.meals,sweetPct:s.sweetPct,weekMode:s.weekMode,foodVolume:s.foodVolume,
-    sodiumContext:s.sodiumContext,times:sanitizeTimes(s.times),excluded:[...excludedSet()]};
+    sodiumContext:s.sodiumContext,customTdee:s.customTdee??null,times:sanitizeTimes(s.times),excluded:[...excludedSet()]};
 }
 async function packStateToUrl(forClient){
   migrateSettings();
@@ -2490,9 +2526,40 @@ byId('sSweet').addEventListener('input', e=>{
 byId('btnResetPersonal').addEventListener('click', ()=>{
   if(state.ui && state.ui.locked) return;
   Object.assign(state.settings, {
-    lossRate:0.35, gainRate:0.2, meals:4, sweetPct:10, weekMode:'rot3', foodVolume:'normal', times:[]
+    lossRate:0.35, gainRate:0.2, meals:4, sweetPct:10, weekMode:'rot3', foodVolume:'normal', customTdee:null, times:[]
   });
   safeGenWeek(); syncFormFromState(); renderAll();
+});
+if(byId('sCustomTdee')){
+  const ctInput = byId('sCustomTdee');
+  ctInput.addEventListener('input', e=>{
+    if(state.ui && state.ui.locked) return;
+    const raw = String(e.target.value).replace(',','.').trim();
+    if(!raw){ state.settings.customTdee = null; renderAll(); return; }
+    const n = +raw;
+    if(Number.isFinite(n) && n >= 1000 && n <= 6500){
+      state.settings.customTdee = Math.round(n/10)*10;
+      renderAll();
+    }
+  });
+  ctInput.addEventListener('blur', ()=>{
+    if(state.ui && state.ui.locked) return;
+    const raw = String(ctInput.value).replace(',','.').trim();
+    if(!raw) state.settings.customTdee = null;
+    else state.settings.customTdee = Math.round(clampNum(raw,1000,6500,calcTargets().estTdee)/10)*10;
+    ctInput.value = state.settings.customTdee || '';
+    renderAll();
+  });
+}
+byId('wAdaptive').addEventListener('click', e=>{
+  const btn = e.target.closest('.wa-apply');
+  if(!btn || (state.ui && state.ui.locked)) return;
+  const delta = +btn.dataset.delta || 0;
+  if(!delta) return;
+  const cur = calcTargets().tdee;
+  state.settings.customTdee = Math.min(6500, Math.max(1000, Math.round((cur + delta)/10)*10));
+  syncFormFromState();
+  renderAll();
 });
 
 /* ---- виключення ---- */

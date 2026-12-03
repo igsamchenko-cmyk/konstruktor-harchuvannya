@@ -638,6 +638,7 @@
   .wadapt .wa-head b{font-size:15px;color:var(--ink)}
   .wadapt .wa-rate{font-variant-numeric:tabular-nums;font-weight:700;color:var(--ink)}
   .wadapt .wa-action{margin-top:7px;color:var(--ink)}
+  .wadapt .wa-apply{margin-left:8px;padding:4px 10px;font-size:12.5px;vertical-align:middle}
   .checkin{margin:14px 0;padding:15px;border:1px solid var(--frame);border-radius:8px;background:var(--field)}
   .checkin h3{margin:0 0 5px;font-size:16px}
   .checkin .hint{margin:0 0 12px}

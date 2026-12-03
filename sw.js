@@ -1,12 +1,12 @@
 /* При зміні версій файлів оновлюйте їхні URL тут і в index.html
    та підвищуйте номер кешу. URL з версією має збігатися для онлайн і офлайн. */
 const CACHE_PREFIX = 'nutri-konstruktor-';
-const CACHE = CACHE_PREFIX + 'v51';
+const CACHE = CACHE_PREFIX + 'v52';
 const ASSETS = [
-  './', './index.html', './styles.css?v=51', './food-data.js?v=51', './app.js?v=51', './manifest.webmanifest', './icon-192.png', './icon-512.png',
+  './', './index.html', './styles.css?v=52', './food-data.js?v=52', './app.js?v=52', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './training-constructor-preview.jpg', './training-exercise-preview.webp',
   './balanced-plate-banner-wide.jpg',
-  './i18n-ui.js?v=51', './i18n-safety.js?v=51', './i18n-foods-1.js?v=51', './i18n-foods-2.js?v=51', './i18n-recipes.js?v=51', './i18n-sprint2.js?v=51', './i18n-adaptive.js?v=51', './i18n-checkin.js?v=51', './i18n-weighing.js?v=51', './i18n.js?v=51'
+  './i18n-ui.js?v=52', './i18n-safety.js?v=52', './i18n-foods-1.js?v=52', './i18n-foods-2.js?v=52', './i18n-recipes.js?v=52', './i18n-sprint2.js?v=52', './i18n-adaptive.js?v=52', './i18n-checkin.js?v=52', './i18n-weighing.js?v=52', './i18n.js?v=52'
 ];
 
 self.addEventListener('install', e => {
