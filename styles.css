@@ -207,7 +207,8 @@
   .slegend b{color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}
 
   /* --- stat tiles --- */
-  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:6px}
+  .tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:6px}
+  @media(max-width:960px){.tiles{grid-template-columns:repeat(3,1fr)}}
   @media(max-width:760px){.tiles{grid-template-columns:1fr 1fr}}
   .tile{--tile-accent:var(--accent);border:1px solid var(--border);border-radius:8px;padding:14px 16px;
     background:linear-gradient(180deg,color-mix(in srgb,var(--tile-accent) 8%,var(--field)),var(--field));
@@ -584,7 +585,7 @@
 
   details.addprod{margin-top:18px;border-top:1px solid var(--hairline);padding-top:12px}
   details.addprod summary{cursor:pointer;font-weight:600;color:var(--accent-dark);font-size:14px}
-  .addgrid{display:grid;grid-template-columns:2fr 1.4fr repeat(4,1fr) auto;gap:10px;align-items:end;margin-top:12px}
+  .addgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:end;margin-top:12px}
   @media(max-width:820px){.addgrid{grid-template-columns:1fr 1fr;}}
 
   /* --- виключення продуктів --- */
@@ -784,6 +785,8 @@
   /* --- клієнтський режим --- */
   .client-only{display:none}
   body[data-mode="client"] .pro-only{display:none !important}
+  body[data-locked="true"] #personalSettings{display:none !important}
+  body[data-mode="client"] .training-promo{display:none !important}
   body[data-mode="client"] .client-only{display:block}
   body[data-mode="client"] #step1{display:none}
   body[data-mode="client"] .comp{grid-template-columns:96px 1fr 148px 92px}

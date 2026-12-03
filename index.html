@@ -20,7 +20,7 @@
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="icon" type="image/png" href="./icon-192.png">
 <title>Конструктор програми харчування</title>
-<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./styles.css?v=51">
 </head>
 <body>
 <header class="app">
@@ -299,6 +299,7 @@
   </label>
   <div class="actions">
     <button class="btn primary" id="btnPrint">🖨 Роздрукувати / Зберегти в PDF</button>
+    <button class="btn" type="button" id="btnCopyShop">📋 Скопіювати список покупок</button>
     <button class="btn primary pro-only" id="btnShareClient">👤 Посилання на спрощений вигляд</button>
     <button class="btn pro-only" id="btnShare">🔗 Посилання колезі</button>
     <button class="btn pro-only" id="btnSave">💾 Зберегти у файл</button>
@@ -323,7 +324,21 @@
       <label class="f">Білки<input type="number" id="npP" min="0" max="100" step="0.1"></label>
       <label class="f">Жири<input type="number" id="npF" min="0" max="100" step="0.1"></label>
       <label class="f">Вугл.<input type="number" id="npC" min="0" max="100" step="0.1"></label>
-      <button class="btn" id="btnAddProd" style="height:38px">Додати</button>
+      <label class="f">Клітковина<input type="number" id="npFib" min="0" max="100" step="0.1" placeholder="0"></label>
+      <label class="f">Раціон
+        <select id="npDiet">
+          <option value="omnivore">Звичайне</option>
+          <option value="vegetarian">Вегетаріанське</option>
+          <option value="vegan">Веганське</option>
+        </select></label>
+      <label class="f">Одиниця
+        <select id="npUnit">
+          <option value="g">г</option>
+          <option value="dry">г сух.</option>
+          <option value="raw">г сир.</option>
+          <option value="ml">мл (напій)</option>
+        </select></label>
+      <button class="btn" type="button" id="btnAddProd" style="height:38px">Додати</button>
     </div>
   </details>
   <p class="hint" style="margin-top:14px">Програма має рекомендаційний характер і не замінює консультацію лікаря.
@@ -485,17 +500,17 @@
   </div>
 </dialog>
 <div id="printView"></div>
-<script src="./food-data.js?v=50"></script>
-<script src="./app.js?v=50"></script>
-<script src="./i18n-ui.js?v=50"></script>
-<script src="./i18n-safety.js"></script>
-<script src="./i18n-foods-1.js"></script>
-<script src="./i18n-foods-2.js"></script>
-<script src="./i18n-recipes.js"></script>
-<script src="./i18n-sprint2.js"></script>
-<script src="./i18n-adaptive.js"></script>
-<script src="./i18n-checkin.js"></script>
-<script src="./i18n-weighing.js"></script>
-<script src="./i18n.js"></script>
+<script src="./food-data.js?v=51"></script>
+<script src="./app.js?v=51"></script>
+<script src="./i18n-ui.js?v=51"></script>
+<script src="./i18n-safety.js?v=51"></script>
+<script src="./i18n-foods-1.js?v=51"></script>
+<script src="./i18n-foods-2.js?v=51"></script>
+<script src="./i18n-recipes.js?v=51"></script>
+<script src="./i18n-sprint2.js?v=51"></script>
+<script src="./i18n-adaptive.js?v=51"></script>
+<script src="./i18n-checkin.js?v=51"></script>
+<script src="./i18n-weighing.js?v=51"></script>
+<script src="./i18n.js?v=51"></script>
 </body>
 </html>

@@ -1,8 +1,8 @@
 # Конструктор програми харчування — нотатки
 
 **Продакшн:** GitHub Pages — репозиторій `igsamchenko-cmyk/konstruktor-harchuvannya`, сайт `https://igsamchenko-cmyk.github.io/konstruktor-harchuvannya/`.
-**Файли:** `index.html` (уся логіка), `manifest.webmanifest`, `sw.js`, `icon-192.png`, `icon-512.png`, `training-constructor-preview.jpg`, `training-exercise-preview.webp`, `i18n-*.js` (PWA, колаж і повний UA/EN).
-**Версія 10.32, оновлено 29.08.2026.** Поточний офлайн-кеш у sw.js — nutri-konstruktor-v46; при наступній зміні index.html підвищити його до v47.
+**Файли:** `index.html`, `styles.css`, `food-data.js`, `app.js`, `manifest.webmanifest`, `sw.js`, `icon-192.png`, `icon-512.png`, `balanced-plate-banner-wide.jpg`, `training-constructor-preview.jpg`, `training-exercise-preview.webp`, `i18n-*.js` (офлайн PWA і повний UA/EN).
+**Поточний офлайн-кеш у `sw.js`:** `nutri-konstruktor-v51` (версії локальних стилів і скриптів синхронізовані між `index.html` і `sw.js`). Повна історія змін ведеться у [CHANGELOG.md](CHANGELOG.md).
 
 ## Як влаштовано
 - Розрахунок цілей: Міффлін–Сан Жеор → TDEE (1.20–1.75) → корекція під ціль **за темпом зміни ваги** (кг/тиждень × 7700 ккал/кг). Мінімум: 1200 ж / 1500 ч. Вода 30–35 мл/кг.

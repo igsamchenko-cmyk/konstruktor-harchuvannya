@@ -1,11 +1,16 @@
 const fs = require('fs');
+const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
 
-const documentHtml = fs.readFileSync('index.html', 'utf8');
-const foodData = fs.readFileSync('food-data.js', 'utf8');
-const app = fs.readFileSync('app.js', 'utf8');
-const css = fs.readFileSync('styles.css', 'utf8');
+const repoRoot = path.join(__dirname, '..');
+const repoPath = file => path.join(repoRoot, file);
+const readRepo = file => fs.readFileSync(repoPath(file), 'utf8');
+
+const documentHtml = readRepo('index.html');
+const foodData = readRepo('food-data.js');
+const app = readRepo('app.js');
+const css = readRepo('styles.css');
 const html = documentHtml+'\n'+css+'\n'+foodData+'\n'+app;
 const marker = '/* ============ РЕНДЕР ============ */';
 const core = foodData+'\n'+app.slice(0, app.indexOf(marker));
@@ -14,9 +19,9 @@ const progressEnd = app.indexOf('/* ============ ВИКЛЮЧЕННЯ: РЕНД�
 assert(progressStart>0&&progressEnd>progressStart,'progress render source is discoverable');
 const progressRender = app.slice(progressStart,progressEnd);
 const ids = [...documentHtml.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
-assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css">') &&
-  documentHtml.includes('<script src="./food-data.js?v=50"></script>') &&
-  documentHtml.includes('<script src="./app.js?v=50"></script>') &&
+assert(documentHtml.includes('<link rel="stylesheet" href="./styles.css?v=51">') &&
+  documentHtml.includes('<script src="./food-data.js?v=51"></script>') &&
+  documentHtml.includes('<script src="./app.js?v=51"></script>') &&
   !/<script>/.test(documentHtml),
   'application CSS and JavaScript are externalized');
 assert(documentHtml.includes('Content-Security-Policy') && documentHtml.includes("script-src 'self'") &&
@@ -30,12 +35,12 @@ for (const id of ['fDiet','healthScreen','safetyWarn','poolWarn','btnGenWeek','b
   assert(ids.includes(id), 'required safety control exists: ' + id);
 assert(/id="fAge" min="18"/.test(html), 'age input exposes the adult-only limit');
 assert(html.includes('./i18n-safety.js'), 'safety translations are loaded');
-assert(fs.readFileSync('sw.js','utf8').includes('./i18n-safety.js'), 'safety translations are cached offline');
+assert(readRepo('sw.js').includes('./i18n-safety.js'), 'safety translations are cached offline');
 assert(html.includes('./i18n-sprint2.js'), 'Sprint 2 translations are loaded');
-assert(fs.readFileSync('sw.js','utf8').includes('./i18n-sprint2.js'), 'Sprint 2 translations are cached offline');
+assert(readRepo('sw.js').includes('./i18n-sprint2.js'), 'Sprint 2 translations are cached offline');
 assert(html.includes('<details class="quality pro-only">'), 'detailed quality metrics are specialist-only and collapsed');
 assert(/class="notice pro-only" id="macroWarn"/.test(html), 'technical macro warnings are specialist-only');
-assert(fs.readFileSync('i18n-sprint2.js','utf8').includes('"Детальна оцінка якості раціону"'),
+assert(readRepo('i18n-sprint2.js').includes('"Детальна оцінка якості раціону"'),
   'specialist quality disclosure has an English translation');
 assert(html.includes('class="m-ring"'), 'macro summary uses large circular gauges');
 assert(/viewport-fit=cover/.test(html), 'viewport includes safe-area support for foldable screens');
@@ -46,15 +51,15 @@ assert(html.includes('<details class="shop-details" id="shopDetails">') && !html
 assert(html.includes("byId('shopCount').textContent") && html.includes("ukForm(itemCount,'позиція','позиції','позицій')"),
   'shopping menu reports item and category counts with localized plurals');
 assert(html.includes('id="macroBanner"') && html.includes('src="./balanced-plate-banner-wide.jpg"') &&
-  fs.existsSync('balanced-plate-banner-wide.jpg'),
+  fs.existsSync(repoPath('balanced-plate-banner-wide.jpg')),
   'the calculation panel uses a local static balanced-plate banner');
 assert(!/@keyframes macroPlateFloat/.test(html) && !html.includes("setProperty('--macro-p'"),
   'the previous decorative macro animation and dynamic styling are removed');
-assert(fs.readFileSync('sw.js','utf8').includes('./balanced-plate-banner-wide.jpg'),
+assert(readRepo('sw.js').includes('./balanced-plate-banner-wide.jpg'),
   'the balanced-plate banner is available offline');
 assert(html.includes('Рідину пийте регулярно протягом дня') && !html.includes("Воду п'ємо до 18:00"),
   'client-note placeholder gives sensible hydration timing');
-const uiI18n = fs.readFileSync('i18n-ui.js','utf8');
+const uiI18n = readRepo('i18n-ui.js');
 assert(uiI18n.includes('Drink fluids regularly throughout the day') && !uiI18n.includes('Finish most fluids by 6 p.m.'),
   'hydration placeholder has a corrected English translation');
 assert(/@media\(max-width:560px\)/.test(html) && /@media\(max-width:520px\)/.test(html) && /@media\(max-width:360px\)/.test(html),
@@ -69,10 +74,10 @@ assert(html.includes('grid-template-areas:"cat sel sel sel" "g g ck rst"') &&
 assert(html.includes('body:not([data-mode="client"]) .comp') &&
   html.includes('body[data-mode="client"] .comp{grid-template-columns:96px 1fr 148px 92px}'),
   'the Fold specialist layout does not alter the dedicated client-mode grid');
-assert(fs.readFileSync('i18n-sprint2.js','utf8').includes('"Умови тренування для оцінки натрію"'),
+assert(readRepo('i18n-sprint2.js').includes('"Умови тренування для оцінки натрію"'),
   'sodium exercise context has an English translation');
 assert(html.includes('./i18n-adaptive.js'), 'adaptive translations are loaded');
-assert(fs.readFileSync('sw.js','utf8').includes('./i18n-adaptive.js'), 'adaptive translations are cached offline');
+assert(readRepo('sw.js').includes('./i18n-adaptive.js'), 'adaptive translations are cached offline');
 assert(html.includes('manual-choice-note'), 'manual repetition freedom is explained in the menu builder');
 assert(html.includes('class="product-select-btn"') && !html.includes('class="selProd"'),
   'meal rows use the bounded custom product picker instead of an unbounded native select');
@@ -83,16 +88,16 @@ assert(html.includes('function positionProductPicker()') && html.includes("produ
 assert(html.includes('role="tablist"') && html.includes('role="tab"') &&
   html.includes("weighTabs.addEventListener('keydown'") && html.includes("productPickerList.addEventListener('keydown'"),
   'tabs and product options expose roles and arrow-key navigation');
-const adaptiveI18n = fs.readFileSync('i18n-adaptive.js','utf8');
+const adaptiveI18n = readRepo('i18n-adaptive.js');
 assert(adaptiveI18n.includes('"Збалансоване меню · 3 дні"') && adaptiveI18n.includes('"Просте меню · 2 дні"'),
   'practical week-mode labels have English translations');
 assert(adaptiveI18n.includes('"Збалансована тарілка з куркою, гречкою та овочами"') && adaptiveI18n.includes('"Відкрити список покупок"'),
   'static banner accessibility and shopping menu have English translations');
 assert(html.includes('./i18n-checkin.js'), 'check-in translations are loaded');
-assert(fs.readFileSync('sw.js','utf8').includes('./i18n-checkin.js'), 'check-in translations are cached offline');
+assert(readRepo('sw.js').includes('./i18n-checkin.js'), 'check-in translations are cached offline');
 assert(html.includes('./i18n-weighing.js'), 'weighing-guide translations are loaded');
-assert(fs.readFileSync('sw.js','utf8').includes('./i18n-weighing.js'), 'weighing-guide translations are cached offline');
-assert(fs.readFileSync('i18n-weighing.js','utf8').includes('"Як правильно зважувати продукти"'),
+assert(readRepo('sw.js').includes('./i18n-weighing.js'), 'weighing-guide translations are cached offline');
+assert(readRepo('i18n-weighing.js').includes('"Як правильно зважувати продукти"'),
   'weighing guide has an English translation');
 for(const id of ['btnWeighGuide','weighDialog','weighDialogClose','weighDialogSubject','weighScreen1','weighRuleText'])
   assert(ids.includes(id), 'required weighing-guide control exists: ' + id);
@@ -103,7 +108,7 @@ assert(html.includes('class="weigh-help-btn"') && html.includes("openWeighGuide(
   'every rendered food row can open contextual weighing help');
 assert(/@keyframes weighFrame/.test(html) && /prefers-reduced-motion:reduce/.test(html),
   'the weighing diagram is animated and respects reduced-motion preferences');
-const weighingI18n = fs.readFileSync('i18n-weighing.js','utf8');
+const weighingI18n = readRepo('i18n-weighing.js');
 assert(html.includes('class="scale-unit">ОД.</span>') && html.includes('class="scale-power">ВВІМК./ТАРА</span>'),
   'the scale diagram uses common Ukrainian two-button labels');
 assert(!html.includes('class="scale-tare"') && weighingI18n.includes('"ВВІМК./ТАРА":"ON/TARE"'),
@@ -128,10 +133,15 @@ assert(html.includes("!hasSideNeighbor('right')") && html.includes("!hasSideNeig
   'tooltips choose a free side, stay inside the viewport and close before detaching during scroll');
 assert(html.includes('top:auto!important;right:10px') && html.includes('bottom:max(10px,env(safe-area-inset-bottom))'),
   'narrow and foldable phone layouts use a stable safe-area-aware bottom tooltip');
-const swSource = fs.readFileSync('sw.js','utf8');
-for(const asset of ['app.js','food-data.js','i18n-ui.js']){
-  const scriptUrl=[...documentHtml.matchAll(/<script src="([^"]+)"/g)].map(match=>match[1]).find(url=>url.startsWith('./'+asset+'?v='));
-  assert(scriptUrl && swSource.includes("'"+scriptUrl+"'"),asset+' uses the same versioned URL online and offline');
+const swSource = readRepo('sw.js');
+const versionedLocalAssets = [
+  ...[...documentHtml.matchAll(/<link rel="stylesheet" href="(\.\/[^"]+)">/g)].map(m => m[1]),
+  ...[...documentHtml.matchAll(/<script src="(\.\/[^"]+)"><\/script>/g)].map(m => m[1])
+];
+assert(versionedLocalAssets.length >= 13, 'all local stylesheets and scripts are discovered');
+for(const assetUrl of versionedLocalAssets){
+  assert(/\?v=\d+$/.test(assetUrl), assetUrl + ' carries a cache-busting version query');
+  assert(swSource.includes("'"+assetUrl+"'"), assetUrl + ' uses the same versioned URL online and offline');
 }
 assert(swSource.includes("ignoreSearch:e.request.mode==='navigate'"),'offline assets only match their exact versioned URL');
 assert(swSource.includes('res.ok') && swSource.includes("res.type === 'basic'"),
@@ -140,7 +150,7 @@ assert(swSource.includes("k.startsWith(CACHE_PREFIX)") && !swSource.includes("ke
   'service worker deletes only caches owned by this application');
 assert(swSource.includes("e.request.mode === 'navigate'") && swSource.includes('Response.error()'),
   'service worker uses the app shell fallback only for navigation requests');
-assert(fs.existsSync('.github/workflows/safety.yml'), 'GitHub Actions safety workflow exists');
+assert(fs.existsSync(repoPath('.github/workflows/safety.yml')), 'GitHub Actions safety workflow exists');
 const context = {
   console,
   setTimeout,
@@ -151,7 +161,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext('let __seed=123456789; Math.random=()=>((__seed=Math.imul(__seed,1664525)+1013904223>>>0)/4294967296);', context);
-vm.runInContext(core + '\nglobalThis.api = {state, PRODUCTS, MEAL_COMPS, PRESETS, escHtml, sanitizeTime, sanitizeTimes, sanitizeCustomProduct, addCustomProduct, removeCustomProducts, applyPortableState, excludedSet, migrateExclusionState, migrateSettings, setPresetState, setManualExclusion, sanitizeProfile, calcTargets, calcWeight, categoryMatches, dietAllows, pool, selectList, menuPoolReport, medicalSafety, generationBlockReason, safeGenWeek, calcDay, genWeek, enforceWeeklyProductLimits, gramBounds, portionUnit, dayScore, simpleFitCandidates, simpleFitScore, fitSimpleDay, qualityNutrients, qualityLimits, forecastRange, expectedWeightAt, normalizeWeightEntries, normalizeCheckins, recentCheckin, rollingWeightPoints, robustWeeklyRate, weightFeedback, swapAlternatives, applyClientSwap};', context);
+vm.runInContext(core + '\nglobalThis.api = {state, PRODUCTS, MEAL_COMPS, PRESETS, escHtml, sanitizeTime, sanitizeTimes, sanitizeCustomProduct, addCustomProduct, removeCustomProducts, applyPortableState, excludedSet, migrateExclusionState, migrateSettings, setPresetState, setManualExclusion, sanitizeProfile, calculationAge, calcTargets, calcWeight, categoryMatches, dietAllows, pool, selectList, menuPoolReport, medicalSafety, generationBlockReason, safeGenWeek, calcDay, genWeek, enforceWeeklyProductLimits, gramBounds, portionUnit, dayScore, simpleFitCandidates, simpleFitScore, fitSimpleDay, qualityNutrients, qualityLimits, forecastRange, expectedWeightAt, normalizeWeightEntries, normalizeCheckins, recentCheckin, rollingWeightPoints, robustWeeklyRate, weightFeedback, swapAlternatives, applyClientSwap};', context);
 
 const a = context.api;
 const reset = () => {
@@ -187,7 +197,7 @@ a.migrateSettings();
 assert.deepEqual(a.state.settings.times,['08:00',null,null,'після тренування'],
   'every imported meal time is normalized to a valid clock or bounded plain text');
 assert(html.includes("${escHtml(mealTimes()[mi]||'')}") &&
-  html.includes("${esc(mealTimes()[d.meals.indexOf(m)]||'')}"),
+  html.includes("${escHtml(mealTimes()[d.meals.indexOf(m)]||'')}"),
   'meal times are escaped in both interactive and print HTML sinks');
 assert(html.includes('function clientShareProfile()') &&
   !/function clientShareProfile\(\)[\s\S]*?return \{[^}]*health/.test(html),
@@ -585,6 +595,60 @@ assert.throws(()=>a.applyPortableState({v:2,example:1}),/формат/);
 assert.throws(()=>a.applyPortableState({v:2,profile:{age:30},settings:{},days:[[]]}),/сім днів/);
 assert.equal(a.state.profile.name,'Legacy profile','failed imports leave the open program intact');
 assert(a.excludedSet().has('p09'),'failed imports leave exclusions intact');
+
+/* Regression tests for audit fixes */
+reset();
+for (const id of ['d01','d03','d04','d05','d14','d15','d16','d17']) {
+  assert(a.selectList('protein').some(p => p.i === id), id + ' is reachable in manual protein selection');
+  assert(!a.pool('snackProtein').some(p => p.i === id), id + ' stays out of automatic snack-protein generation');
+}
+for (const id of ['d08','d09','d10']) {
+  assert(a.selectList('fat').some(p => p.i === id), id + ' is reachable in manual fat selection');
+  assert(!a.pool('fat').some(p => p.i === id), id + ' stays out of automatic fat generation');
+}
+assert.equal(a.PRODUCTS.find(p => p.i === 'd13').c, 'sweet', 'sweet curd mass is categorized as sweet, not dairy protein');
+assert(!a.selectList('protein').some(p => p.i === 'd13'), 'sweet curd mass is not suggested as a protein food');
+
+assert(a.PRESETS.gluten.includes('s11') && a.PRESETS.gluten.includes('s42'), 'cheesecake and Kinder Bueno respect gluten exclusions');
+a.state.profile.diet = 'vegan';
+const s01 = a.PRODUCTS.find(p => p.i === 's01');
+assert(a.dietAllows(s01), 'dark chocolate 70% is allowed on a vegan diet');
+for (const dishId of ['m02','m13','m16']) {
+  assert(a.dietAllows(a.PRODUCTS.find(p => p.i === dishId)), dishId + ' plant-based dish is allowed on a vegan diet');
+}
+const customVegan = a.addCustomProduct({i:'u_veg1',c:'protein',n:'Тофу домашній',k:130,p:14,f:7,cb:2,fb:1.5,diet:'vegan',dry:0,ml:0});
+assert(customVegan && customVegan.fb === 1.5 && a.selectList('protein').some(p => p.i === 'u_veg1'),
+  'custom vegan product with fiber is selectable on a vegan diet');
+a.state.profile.diet = 'vegetarian';
+assert(a.selectList('protein').some(p => p.i === 'u_veg1'), 'custom vegan product is selectable on a vegetarian diet');
+a.removeCustomProducts();
+
+a.state.profile.diet = 'omnivore';
+for (const id of ['vp07','vp08','vp09','vp10','vp11','vp12']) {
+  assert(a.selectList('protein').some(p => p.i === id), id + ' legume/plant protein is manually selectable for omnivores');
+  assert(!a.pool('protein').some(p => p.i === id), id + ' remains vegan-only in automatic generation');
+}
+
+a.state.days = Array.from({length:7}, () => [[{mealId:'l',prodId:'p29',customG:null},{mealId:'d',prodId:'p29',customG:null}]]);
+a.enforceWeeklyProductLimits();
+const spratsCount = a.state.days.flat(2).filter(c => c.prodId === 'p29').length;
+assert(spratsCount <= 1, 'weekly product limits cap sprats across all meals including same-day duplicates');
+
+reset();
+a.genWeek();
+const fatMealIdx = a.calcDay(0).meals.findIndex(m => m.items.some(it => it.tpl.cat === 'fat'));
+const fatCompIdx = a.calcDay(0).meals[fatMealIdx].items.findIndex(it => it.tpl.cat === 'fat');
+a.state.days[0][fatMealIdx][fatCompIdx].prodId = 'f02';
+const oilAlts = a.swapAlternatives(a.calcDay(0), fatMealIdx, fatCompIdx, 10);
+const oliveAlt = oilAlts.find(x => x.p.i === 'f01');
+assert(oliveAlt, 'olive oil appears as swap alternative for sunflower oil');
+assert.equal(a.calculationAge(null), 30, 'calculationAge falls back to 30 when age is null');
+assert(app.includes('const pr=sanitizeProfile(), age=calculationAge(pr.age);'), 'formulaHelp uses calculationAge');
+assert(app.includes('${x.g} ${portionUnit(x.p)}'), 'client swap options render portionUnit instead of hardcoded grams');
+assert(app.includes('async function decompressWithLimit('), 'hash decompression enforces a streaming byte limit');
+assert(css.includes('body[data-locked="true"] #personalSettings{display:none !important}'), 'locked client mode hides personalSettings');
+assert(css.includes('grid-template-columns:repeat(5,1fr)'), 'desktop stat tiles use a 5-column grid');
+assert(documentHtml.includes('id="btnCopyShop"') && app.includes('function shoppingListText()'), 'shopping list text copy feature exists');
 
 /* Keep the long simulation reproducible even when focused tests above add generators. */
 vm.runInContext('__seed=123456789', context);

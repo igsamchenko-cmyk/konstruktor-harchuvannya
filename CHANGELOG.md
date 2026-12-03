@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed reachability for all dairy products (manual selection for milk, kefir, ryazhanka, yogurt, sour cream, and cream), reclassified sweet curd mass (`d13`) as a sweet, opened `vp07`–`vp12` and plant-based dishes (`m02`, `m13`, `m16`) where appropriate, fixed dark chocolate (`s01`) on vegan diets, and added missing gluten exclusions on cheesecake (`s11`) and Kinder Bueno (`s42`).
+- Added diet type, fiber, and unit selection to the custom-product form, and aligned `sanitizeCustomProduct` bounds (`950` kcal, proper `cb` fallback).
+- Enforced `maxPerWeek` product limits across single-day duplicates, day regeneration, and copy-day-to-week actions.
+- Fixed client-mode swap portion units (`ml` / `g dry` / `g raw`), 1 g rounding for calorie-dense swaps, `calculationAge` in the BMR formula tooltip, and suppressed numeric targets/forecasts when medical safety blocks calculation.
+- Hid `#personalSettings` and guarded settings handlers in locked client links; hid the training promo banner in client mode; switched `.tiles` to a 5-column desktop grid; added a plain-text shopping list copy button (`#btnCopyShop`).
+- Stream-bounded `DecompressionStream` hash decoding (`decompressWithLimit`) against zip-bomb payloads, synced `?v=51` cache-busting across all CSS/JS assets in `index.html` and `sw.js`, removed the redundant startup `alert()`, and expanded EN translations and regression tests.
 - Preserve effective exclusions in client links and disable swaps on older links.
 - Keep underage and invalid ages visible and block automated generation while the age is outside the supported range.
 - Align manual selection with calculation, shopping and printing. Store built-in exclusion tags on food records.

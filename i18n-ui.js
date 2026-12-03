@@ -16,5 +16,22 @@ Object.assign(window.NUTRI_EN,{
 
 Object.assign(window.NUTRI_EN,{
   "Норми, меню на тиждень і список покупок. Якщо доступна заміна продукту, застосунок покаже її порцію.": "Targets, a weekly menu and a shopping list. The app shows the serving size when a swap is available.",
-  "Для замін потрібне нове посилання від спеціаліста. Це меню можна переглянути й роздрукувати.": "Ask your specialist for a new link to enable swaps. You can view and print this menu."
+  "Для замін потрібне нове посилання від спеціаліста. Це меню можна переглянути й роздрукувати.": "Ask your specialist for a new link to enable swaps. You can view and print this menu.",
+  "потрібно вказати вік від 18 до 90 років": "age must be between 18 and 90",
+  "Оновіть клієнтське посилання: меню містить недоступний продукт.": "Update the client link: the menu contains an unavailable food.",
+  "У клієнтському посиланні відсутній список виключень.": "The client link is missing the exclusions list.",
+  "Поточну програму збережено у сховищі цього браузера без шифрування.": "The current program was saved in this browser's storage without encryption.",
+  "Видалити локальну копію анкети, меню та прогресу з цього браузера? Поточна відкрита сторінка не закриється.": "Delete the local copy of the profile, menu and progress from this browser? The currently open page will remain open.",
+  "Спершу складіть повне меню.": "Build a complete menu first.",
+  "Для друку потрібне повне меню та профіль, для якого дозволено розрахунок.": "Printing requires a complete menu and an eligible profile.",
+  "Це посилання відкриває лише спрощений вигляд. Для налаштувань потрібен оригінальний файл або повне посилання від спеціаліста.": "This link opens a simplified view only. Settings require the original file or a full link from your specialist.",
+  "Не вдалося відкрити програму. Перевірте адресу або попросіть спеціаліста створити нове посилання.": "Could not open the program. Check the URL or ask your specialist for a new link.",
+  "Знайдено локальну копію зі старої версії. Вона відкрита без подальшого автозбереження; підтвердьте збереження кнопкою нижче.": "A local copy from a previous version was found. It opened without auto-saving; confirm saving using the button below.",
+  "Розрахунок денної норми призупинено до консультації з лікарем або профільним дієтологом.": "Daily target calculation is paused pending consultation with a physician or qualified dietitian.",
+  "📋 Скопіювати список покупок": "📋 Copy shopping list",
+  "✓ Список скопійовано": "✓ Shopping list copied",
+  "Скопіюйте список покупок:": "Copy the shopping list:",
+  "Раціон": "Diet type",
+  "Одиниця": "Unit",
+  "мл (напій)": "ml (drink)"
 });

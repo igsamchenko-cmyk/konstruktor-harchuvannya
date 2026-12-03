@@ -293,16 +293,19 @@ function sanitizeCustomProduct(cp){
   const id = /^u[A-Za-z0-9_-]{1,42}$/.test(String(cp.i||'')) ? String(cp.i) : 'u'+Date.now()+Math.floor(Math.random()*10000);
   const cat = CUSTOM_CATS.has(cp.c) ? cp.c : 'carb';
   const n = plainText(cp.n, 60);
-  const k = Math.round(clampNum(plainText(cp.k, 20), 1, 900, 0)*10)/10;
+  const k = Math.round(clampNum(plainText(cp.k, 20), 1, 950, 0)*10)/10;
   if(!n || !k) return null;
   const out = {
     i:id, c:cat, n, k,
     p:Math.round(clampNum(plainText(cp.p, 20), 0, 100, 0)*10)/10,
     f:Math.round(clampNum(plainText(cp.f, 20), 0, 100, 0)*10)/10,
-    cb:Math.round(clampNum(plainText(cp.cb ?? cp.carb ?? cp.c, 20), 0, 100, 0)*10)/10,
+    cb:Math.round(clampNum(plainText(cp.cb ?? cp.carb ?? 0, 20), 0, 100, 0)*10)/10,
     custom:1
   };
+  if(cp.fb!=null && cp.fb!=='') out.fb = Math.round(clampNum(plainText(cp.fb, 20), 0, 100, 0)*10)/10;
   if(['omnivore','vegetarian','vegan'].includes(cp.diet)) out.diet = cp.diet;
+  if(cp.dry) out.dry = 1;
+  if(cp.raw) out.raw = 1;
   if(cp.ml) out.ml = 1;
   return out;
 }
@@ -469,19 +472,18 @@ function sanitizeProfile(){
 }
 function dietAllows(p){
   const diet = state.profile.diet || 'omnivore';
-  if(diet==='omnivore') return !p.veganOnly;
+  if(diet==='omnivore') return true;
   if(p.custom) return p.diet===diet || (diet==='vegetarian' && p.diet==='vegan');
-  if(diet==='vegetarian') return !p.veganOnly && !PRESETS.vegetarian.includes(p.i);
-  if(p.dish || p.c==='dairy' || p.excludes?.some(tag=>['lactose','vegetarian','nonVegan'].includes(tag))) return false;
-  if(p.c==='protein') return !!p.vegan;
-  if(p.c==='sweet') return !!p.vegan;
+  if(diet==='vegetarian') return !PRESETS.vegetarian.includes(p.i);
+  if(p.c==='dairy' || p.excludes?.some(tag=>['lactose','vegetarian','nonVegan'].includes(tag))) return false;
+  if(p.dish || p.c==='protein' || p.c==='sweet') return !!p.vegan;
   return true;
 }
 const activeExcludedSet = () => excludedSet();
 function categoryMatches(p, cat){
   if(cat==='snackProtein')
-    return !!p.snack || !!(p.roles && p.roles.includes(cat)) || (p.c==='dairy' && p.p>=7) || (p.c==='protein' && !!p.brk);
-  if(cat==='protein') return (p.c==='protein' && !p.snackOnly) || !!(p.roles && p.roles.includes(cat));
+    return !!(p.roles && p.roles.includes(cat)) || (p.c==='dairy' && p.p>=7) || (p.c==='protein' && !!p.brk);
+  if(cat==='protein') return p.c==='protein' || !!(p.roles && p.roles.includes(cat));
   return p.c===cat || !!(p.roles && p.roles.includes(cat));
 }
 /* Автогенератор зберігає окремий практичний пул для перекусів, тоді як
@@ -490,7 +492,7 @@ function categoryMatches(p, cat){
    прийом їжі; дієта та явні виключення однаково залишаються чинними. */
 function manualCategoryMatches(p, cat){
   if(cat==='protein' || cat==='snackProtein')
-    return categoryMatches(p,'protein') || categoryMatches(p,'snackProtein');
+    return categoryMatches(p,'protein') || categoryMatches(p,'snackProtein') || (p.c==='dairy' && !p.add);
   return categoryMatches(p,cat);
 }
 const POOL_FALLBACK = {sweet:['fruit'], snackProtein:['protein']};
@@ -501,7 +503,7 @@ function productFitsSlot(product,cat){
 const pool = (cat, brkOnly) => {
   const ex = activeExcludedSet();
   const base = c => PRODUCTS.filter(p=>categoryMatches(p,c) && !p.season && !p.dish && !p.manualOnly
-    && !ex.has(p.i) && dietAllows(p));
+    && (!p.veganOnly || state.profile.diet==='vegan') && !ex.has(p.i) && dietAllows(p));
   let arr = base(cat);
   if(!arr.length) for(const fc of (POOL_FALLBACK[cat]||[])){ arr = base(fc); if(arr.length) break; }
   if(brkOnly){ const b = arr.filter(p=>p.brk); if(b.length>=3) arr = b; }
@@ -981,28 +983,33 @@ function limitedReplacement(tpl, mealId, usage, currentId){
     return !p.maxPerWeek || (usage.get(p.i)||0) < p.maxPerWeek;
   });
 }
+function weeklyUsageExcluding(skipDayIdx){
+  const usage = new Map();
+  state.days.forEach((day, di)=>{
+    if(di===skipDayIdx || !Array.isArray(day)) return;
+    for(const meal of day) for(const comp of meal){
+      const p = prodById(comp.prodId);
+      if(p && p.maxPerWeek) usage.set(p.i, (usage.get(p.i)||0)+1);
+    }
+  });
+  return usage;
+}
 function enforceWeeklyProductLimits(){
   const usage = new Map();
   for(const day of state.days){
-    const daySeen = new Set();
     for(const meal of day) for(let ci=0; ci<meal.length; ci++){
       const comp = meal[ci], p = prodById(comp.prodId);
       if(!p || !p.maxPerWeek) continue;
-      if(daySeen.has(p.i)) continue;
       if((usage.get(p.i)||0) >= p.maxPerWeek){
         const tpl = MEAL_COMPS[comp.mealId] && MEAL_COMPS[comp.mealId][ci];
         const repl = tpl ? limitedReplacement(tpl, comp.mealId, usage, p.i) : [];
         if(repl.length){
           const next = rnd(repl);
           comp.prodId = next.i; comp.customG = null;
-          if(next.maxPerWeek && !daySeen.has(next.i)){
-            usage.set(next.i, (usage.get(next.i)||0)+1);
-            daySeen.add(next.i);
-          }
+          if(next.maxPerWeek) usage.set(next.i, (usage.get(next.i)||0)+1);
         }
       }else{
         usage.set(p.i, (usage.get(p.i)||0)+1);
-        daySeen.add(p.i);
       }
     }
   }
@@ -1105,10 +1112,9 @@ const SIMPLE_FIT_IDS = {
   carb:['c01','c02','c04','c11','c25','c26','c13','c10','c17','c18','c19'],
   protein:['p01','p02','p18','p20','p21','p09','p10','vp07','vp09','vp08','vp10','vp11','vp12','c17','c18','c19','c24'],
   snackProtein:['p20','p21','d02','p18','vp11','vp07','vp09','vp08','vp10','vp12','c17','c18','c19','c24'],
-  dairy:['d02','d03','d01','d05'],
   sweet:['s01','s07','s20','s21','s23']
 };
-const SIMPLE_FIT_CATS = new Set(['fat','carb','protein','snackProtein','dairy','sweet']);
+const SIMPLE_FIT_CATS = new Set(['fat','carb','protein','snackProtein','sweet']);
 function simpleFitCandidates(cat, keepId){
   const allowed = selectList(cat, keepId).filter(p=>!p.dish&&!p.season&&!p.manualOnly);
   const ids = SIMPLE_FIT_IDS[cat] || [];
@@ -1158,9 +1164,6 @@ function simpleFitDistance(day, t){
     .sort((a,b)=>b.d-a.d)[0];
   return worst ? `${worst.n} ${Math.round(worst.d)}%` : '0%';
 }
-function fitMsgEscape(s){
-  return String(s).replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
-}
 function fitSimpleDay(di=state.activeDay){
   const reason = generationBlockReason();
   if(reason) return {changed:false, reason};
@@ -1206,10 +1209,10 @@ function autoFitSimpleDay(){
     for(const op of res.ops) lastBySlot.set(op.mi+':'+op.ci,op);
     const moves = [...lastBySlot.values()].slice(0,4).map(op=>{
       const unit = portionUnit(op.p);
-      const prefix = op.p.i===op.oldP.i ? '' : `${fitMsgEscape(op.oldP.n)} → `;
+      const prefix = op.p.i===op.oldP.i ? '' : `${escHtml(op.oldP.n)} → `;
       const diff = op.p.i===op.oldP.i ? op.g-op.oldG : op.g;
       const signed = op.p.i===op.oldP.i && Math.abs(diff)>=0.5 ? ` (${diff>0?'+':'−'}${fmt(Math.abs(diff))} ${unit})` : '';
-      return `${prefix}${fitMsgEscape(op.p.n)} ${fmt(op.g)} ${unit}${signed}`;
+      return `${prefix}${escHtml(op.p.n)} ${fmt(op.g)} ${unit}${signed}`;
     }).join('; ');
     state.ui.autoFitMsg = {day:state.activeDay,
       html:`<b>Дотягнуто простими продуктами.</b> ${moves}. Найбільше відхилення: ${simpleFitDistance(res.before,calcTargets())} → ${simpleFitDistance(res.after,calcTargets())}.`};
@@ -1334,7 +1337,8 @@ function swapAlternatives(day,mi,ci,limit=3){
     .map(p=>{
       const [lo,hi]=gramBounds(p);
       let g=Math.min(hi,Math.max(lo,targetKcal/p.k*100));
-      if(p.u) g=snapUnitGrams(p,g,lo,hi); else g=Math.round(g/5)*5;
+      if(p.u) g=snapUnitGrams(p,g,lo,hi);
+      else { const step = p.k>=300 ? 1 : 5; g = Math.round(g/step)*step; }
       const score=Math.abs(density(p,'p')-density(current.p,'p'))*7
         +Math.abs(density(p,'f')-density(current.p,'f'))*4
         +Math.abs(density(p,'cb')-density(current.p,'cb'))*3
@@ -1386,11 +1390,11 @@ function nutritionHelp(kind,t){
 }
 function formulaHelp(t){
   const tr=(uk,en)=>window.nutriT?nutriT(uk,en):uk;
-  const pr=sanitizeProfile();
+  const pr=sanitizeProfile(), age=calculationAge(pr.age);
   const sexUk=pr.sex==='m' ? '+ 5 (чоловік)' : '− 161 (жінка)';
   const sexEn=pr.sex==='m' ? '+ 5 (male)' : '− 161 (female)';
-  const formulaUk='10 × '+num1(pr.weight)+' кг + 6,25 × '+fmt(pr.height)+' см − 5 × '+fmt(pr.age)+' років '+sexUk+' = '+fmt(t.bmr)+' ккал';
-  const formulaEn='10 × '+num1(pr.weight)+' kg + 6.25 × '+fmt(pr.height)+' cm − 5 × '+fmt(pr.age)+' years '+sexEn+' = '+fmt(t.bmr)+' kcal';
+  const formulaUk='10 × '+num1(pr.weight)+' кг + 6,25 × '+fmt(pr.height)+' см − 5 × '+fmt(age)+' років '+sexUk+' = '+fmt(t.bmr)+' ккал';
+  const formulaEn='10 × '+num1(pr.weight)+' kg + 6.25 × '+fmt(pr.height)+' cm − 5 × '+fmt(age)+' years '+sexEn+' = '+fmt(t.bmr)+' kcal';
   return tr(
     'BMR (Basal Metabolic Rate) — базальний обмін речовин. У застосунку це оцінка енергії, яку організм витрачає у спокої на дихання, кровообіг, роботу органів і підтримання температури. Формула Міффліна–Сан Жеора для цього профілю: '+formulaUk+'. Далі BMR множиться на коефіцієнт активності '+num2(activityFactor(pr))+' → приблизні добові витрати '+fmt(t.tdee)+' ккал; потім враховуються ціль і обраний темп → '+fmt(t.kcal)+' ккал. Це розрахункова оцінка, а не окрема ціль харчування чи абсолютна нижня межа.',
     'BMR (Basal Metabolic Rate) estimates the energy your body uses at rest for breathing, circulation, organ function and temperature regulation. The Mifflin–St Jeor equation for this profile is: '+formulaEn+'. BMR is then multiplied by the activity factor '+num2(activityFactor(pr))+' → estimated daily expenditure '+fmt(t.tdee)+' kcal; the goal and selected rate then set '+fmt(t.kcal)+' kcal. This is a prediction, not a standalone calorie target or an absolute minimum.'
@@ -1500,6 +1504,7 @@ addEventListener('resize',()=>{if(activeHelpTarget) positionHelpTooltip(activeHe
 addEventListener('scroll',()=>{if(activeHelpTarget) closeHelpTooltip()},true);
 function applyMode(){
   document.body.setAttribute('data-mode', isClient() ? 'client' : 'pro');
+  document.body.setAttribute('data-locked', (isClient() && state.ui.locked) ? 'true' : 'false');
   byId('btnMode').textContent = isClient() ? '⚙️' : '👤';
   byId('btnMode').title = isClient() ? 'Повернутись у режим спеціаліста' : 'Подивитись очима клієнта';
   byId('btnMode').style.display = (isClient() && state.ui.locked) ? 'none' : '';
@@ -1514,6 +1519,7 @@ function applyMode(){
 }
 function renderTargets(){
   const t = calcTargets();
+  const medBlocked = medicalSafety().blocked;
   const helpLabel=window.nutriT?nutriT('Чому така норма?','Why this target?'):'Чому така норма?';
   setHelpTooltip(byId('tKcal2').closest('.tile'),nutritionHelp('kcal',t),helpLabel);
   setHelpTooltip(byId('tProt').closest('.tile'),nutritionHelp('protein',t),helpLabel);
@@ -1522,6 +1528,23 @@ function renderTargets(){
   setHelpTooltip(byId('tFib').closest('.tile'),nutritionHelp('fiber',t),helpLabel);
   setHelpTooltip(byId('sBar').closest('.split'),nutritionHelp('split',t),
     window.nutriT?nutriT('Як читати розподіл?','How to read this distribution?'):'Як читати розподіл?');
+  renderBmi(t);
+  const af = activityFactor(state.profile);
+  byId('actNote').innerHTML =
+    `Коефіцієнт активності: <b>${af.toFixed(2).replace('.',window.nutriLanguage==='en'?'.':',')}</b> — рух протягом дня і тренування рахуються окремо, ` +
+    `з реальних витрат (≈40 ккал на 1000 кроків, ≈350 ккал за тренування). Тому значення нижчі за звичні ` +
+    `таблиці 1,375/1,55 — ті завищують внесок тренувань у 3–4 рази. ` +
+    `<span style="color:var(--muted)">Це стартова оцінка: через 2–3 тижні звірте з фактичною динамікою ваги ` +
+    `в розділі «Прогрес» і за потреби скоригуйте дефіцит або профіцит.</span>`;
+  if(medBlocked){
+    for(const id of ['tKcal','tKcal2','tProt','tFat','tCarb','tFib']) byId(id).textContent = '—';
+    for(const id of ['tKcalSub','tProtSub','tFatSub','tCarbSub','tFibSub','sBar','sLegend','tForecast','tWater','tFormulaNote'])
+      byId(id).innerHTML = '';
+    byId('tExpl').textContent = 'Розрахунок денної норми призупинено до консультації з лікарем або профільним дієтологом.';
+    byId('lowKcalWarn').style.display = 'none';
+    byId('macroWarn').style.display = 'none';
+    return;
+  }
   byId('tKcal').textContent = fmt(t.kcal);
   byId('tKcal2').textContent = fmt(t.kcal);
   byId('tKcalSub').textContent = `BMR ${fmt(t.bmr)} · Витрати ${fmt(t.tdee)} ккал`;
@@ -1535,7 +1558,6 @@ function renderTargets(){
   byId('tExpl').textContent = explByGoal[state.profile.goal];
   byId('tWater').innerHTML = waterHtml(state.profile.weight);
   byId('tForecast').innerHTML = forecastHtml(t);
-  renderBmi(t);
   renderMacroWarn(t);
   /* розподіл калорій між нутрієнтами — стовпчик частин цілого */
   const parts = [
@@ -1569,13 +1591,6 @@ function renderTargets(){
   setHelpTooltip(byId('tFormulaNote'),formulaHelp(t),
     window.nutriT?nutriT('Як працюють формула та BMR?','How do the formula and BMR work?'):'Як працюють формула та BMR?');
   byId('lowKcalWarn').style.display = t.clamped ? '' : 'none';
-  const af = activityFactor(state.profile);
-  byId('actNote').innerHTML =
-    `Коефіцієнт активності: <b>${af.toFixed(2).replace('.',window.nutriLanguage==='en'?'.':',')}</b> — рух протягом дня і тренування рахуються окремо, ` +
-    `з реальних витрат (≈40 ккал на 1000 кроків, ≈350 ккал за тренування). Тому значення нижчі за звичні ` +
-    `таблиці 1,375/1,55 — ті завищують внесок тренувань у 3–4 рази. ` +
-    `<span style="color:var(--muted)">Це стартова оцінка: через 2–3 тижні звірте з фактичною динамікою ваги ` +
-    `в розділі «Прогрес» і за потреби скоригуйте дефіцит або профіцит.</span>`;
 }
 
 /* ІМТ, талія до зросту та розрахункова вага — чипи під анкетою */
@@ -1839,11 +1854,11 @@ function renderDay(){
         const swaps = cl && !state.ui.swapsDisabled ? swapAlternatives(d,mi,ci,3) : [];
         const swapMenu = swaps.length ? `<details class="swap-menu"><summary title="Рівноцінна заміна">⇄ Замінити</summary>
           <div class="swap-list">${swaps.map(x=>`<button type="button" class="swap-option" data-m="${mi}" data-c="${ci}" data-i="${escHtml(x.p.i)}">
-            <span>${escHtml(window.nutriProductName?nutriProductName(x.p):x.p.n)}</span><span>≈ ${x.g} г</span></button>`).join('')}</div></details>` : '';
+            <span>${escHtml(window.nutriProductName?nutriProductName(x.p):x.p.n)}</span><span>≈ ${x.g} ${portionUnit(x.p)}</span></button>`).join('')}</div></details>` : '';
         const row = cl
           ? `<div class="comp">
               <span class="cat cat-${it.tpl.cat}" title="${CATS[it.tpl.cat].name}">${CATS[it.tpl.cat].short||CATS[it.tpl.cat].name}</span>
-              <div class="pname">${escHtml(it.p.n)}${it.p.ml?' <span class="un">(напій)</span>':''}${it.p.dish?' <span class="un">(≈)</span>':''}${swapMenu}</div>
+              <div class="pname">${escHtml(productLabel)}${it.p.ml?' <span class="un">(напій)</span>':''}${it.p.dish?' <span class="un">(≈)</span>':''}${swapMenu}</div>
               <span class="gstat">${it.g} ${unit}${ua?` <span class="un">(${ua.replace('≈ ','')})</span>`:''}<button type="button"
                 class="weigh-help-btn" data-m="${mi}" data-c="${ci}" aria-label="Як зважувати цей продукт" title="Як зважувати">?</button></span>
               <span class="ck">${it.p.dish?'≈ ':''}${fmt(it.g*it.p.k/100)} ккал</span>
@@ -1882,8 +1897,10 @@ function renderShop(){
       .filter(x=>x.p && (x.p.dish ? c==='dish' : x.p.c===c))
       .sort((a,b)=>b.g-a.g);
     if(!items.length) return null;
-    return {count:items.length,html:`<div><h4>${CATS[c].name}</h4><ul>${items.map(x=>
-      `<li><span>${escHtml(x.p.n)}${x.p.ml?' (напій)':x.p.dry?' (суха вага)':x.p.raw?' (сира вага)':''}</span><b>${shopAmount(x.p,x.g)}</b></li>`).join('')}</ul></div>`};
+    return {count:items.length,html:`<div><h4>${CATS[c].name}</h4><ul>${items.map(x=>{
+      const label = window.nutriProductName ? nutriProductName(x.p) : x.p.n;
+      return `<li><span>${escHtml(label)}${x.p.ml?' (напій)':x.p.dry?' (суха вага)':x.p.raw?' (сира вага)':''}</span><b>${shopAmount(x.p,x.g)}</b></li>`;
+    }).join('')}</ul></div>`};
   }).filter(Boolean);
   byId('shopList').innerHTML = groups.map(x=>x.html).join('');
   const itemCount=groups.reduce((sum,x)=>sum+x.count,0),categoryCount=groups.length;
@@ -1891,6 +1908,44 @@ function renderShop(){
   byId('shopCount').textContent=window.nutriLanguage==='en'
     ? `${itemCount} items · ${categoryCount} categories`
     : `${itemCount} ${ukForm(itemCount,'позиція','позиції','позицій')} · ${categoryCount} ${ukForm(categoryCount,'категорія','категорії','категорій')}`;
+}
+function shoppingListText(){
+  const tr = (uk,en) => window.nutriT ? nutriT(uk,en) : uk;
+  const agg = new Map();
+  for(let di=0; di<7; di++){
+    const d = calcDay(di);
+    for(const m of d.meals) for(const it of m.items){
+      agg.set(it.p.i, (agg.get(it.p.i)||0) + it.g);
+    }
+  }
+  const cats = Object.keys(CATS).sort((a,b)=>CATS[a].order-CATS[b].order);
+  const unitMap = {'шт.':'pcs','скиб.':'slices','ст. л.':'tbsp','мірн.':'scoop','батончик':'bar','пач.':'pack','порц.':'serving','плитка':'bar','банка':'can','пляшка':'bottle','склянка':'glass','стік':'stick'};
+  const lines = [];
+  for(const c of cats){
+    const items = [...agg.entries()]
+      .map(([id,g])=>({p:prodById(id),g}))
+      .filter(x=>x.p && (x.p.dish ? c==='dish' : x.p.c===c))
+      .sort((a,b)=>b.g-a.g);
+    if(!items.length) continue;
+    const catName = tr(CATS[c].name, (window.NUTRI_EN && window.NUTRI_EN[CATS[c].name]) || CATS[c].name);
+    lines.push(catName + ':');
+    for(const x of items){
+      const name = window.nutriProductName ? nutriProductName(x.p) : x.p.n;
+      const suffix = x.p.ml ? tr(' (напій)',' (drink)')
+        : x.p.dry ? tr(' (суха вага)',' (dry weight)')
+        : x.p.raw ? tr(' (сира вага)',' (raw weight)') : '';
+      const sep = window.nutriLanguage==='en' ? '.' : ',';
+      const amt = x.p.ml
+        ? (x.g>=1000 ? (x.g/1000).toFixed(1).replace('.',sep)+tr(' л',' L') : Math.round(x.g)+tr(' мл',' ml'))
+        : (x.g>=1000 ? (x.g/1000).toFixed(1).replace('.',sep)+tr(' кг',' kg') : Math.round(x.g)+tr(' г',' g'));
+      const u = unitApprox(x.p, x.g, true);
+      let uText = u ? u.replace('≈ ','') : '';
+      if(uText && window.nutriLanguage==='en' && x.p.un && unitMap[x.p.un]) uText = uText.replace(x.p.un, unitMap[x.p.un]);
+      lines.push(`- ${name}${suffix} — ${amt}${uText ? ` (${uText})` : ''}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim();
 }
 
 function renderTrainingPromo(){
@@ -2061,13 +2116,12 @@ function buildPrintView(){
   const t = calcTargets();
   const pr = state.profile;
   const goals = {loss:'схуднення', maintain:'підтримка ваги', gain:'набір м’язової маси'};
-  const esc = s => String(s).replace(/[<>&]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
   const pk = t.prot*4, fk = t.fat*9, ck = t.carb*4, sk = (pk+fk+ck)||1;
 
   let html = `
   <div class="ph">
     <div>
-      <h1>Програма харчування${pr.name?` — ${esc(pr.name)}`:''}</h1>
+      <h1>Програма харчування${pr.name?` — ${escHtml(pr.name)}`:''}</h1>
       <div class="meta">Ціль: ${goals[pr.goal]} · ${pr.sex==='m'?'чоловік':'жінка'}, ${pr.age} р.,
         ${pr.height} см, ${pr.weight} кг · ІМТ ${num1(t.bmi)} (${bmiLabel(t.bmi,pr)})${
           pr.muscular?' · м’язова статура врахована':''}${pr.waist?` · талія/зріст ${num2(pr.waist/pr.height)}`:''} · складено ${new Date().toLocaleDateString(window.nutriLanguage==='en'?'en-US':'uk-UA')}</div>
@@ -2090,7 +2144,7 @@ function buildPrintView(){
   </div>
   <div class="note">Розподіл калорій: білки ${Math.round(pk/sk*100)}% · жири ${Math.round(fk/sk*100)}% ·
     вуглеводи ${Math.round(ck/sk*100)}%${t.pace.dir?` · очікуваний темп ${numR(t.realRate)} кг/тиждень`:''}</div>`;
-  if(state.note) html += `<div class="pnote">${esc(state.note)}</div>`;
+  if(state.note) html += `<div class="pnote">${escHtml(state.note)}</div>`;
 
   for(let di=0; di<7; di++){
     const d = calcDay(di);
@@ -2101,9 +2155,10 @@ function buildPrintView(){
       <table><thead><tr><th>Прийом</th><th>Продукт</th><th class="n">Порція</th><th class="n">Ккал</th></tr></thead><tbody>`;
     for(const m of d.meals){
       m.items.forEach((it,ix)=>{
+        const productLabel = window.nutriProductName ? nutriProductName(it.p) : it.p.n;
         html += `<tr>${ix===0?`<td class="meal" rowspan="${m.items.length}">${m.def.name}<br>
-            <span style="font-weight:400;color:#52514e">${esc(mealTimes()[d.meals.indexOf(m)]||'')} · ${fmt(m.tot.k)} ккал</span></td>`:''}
-          <td>${esc(it.p.n)}${it.p.ml?' <span style="color:#52514e">(напій)</span>':it.p.dry?' <span style="color:#52514e">(суха вага)</span>':
+            <span style="font-weight:400;color:#52514e">${escHtml(mealTimes()[d.meals.indexOf(m)]||'')} · ${fmt(m.tot.k)} ккал</span></td>`:''}
+          <td>${escHtml(productLabel)}${it.p.ml?' <span style="color:#52514e">(напій)</span>':it.p.dry?' <span style="color:#52514e">(суха вага)</span>':
               it.p.raw?' <span style="color:#52514e">(сира вага)</span>':''}${
             it.p.dish?' <span style="color:#52514e">(≈)</span>':''}</td>
           <td class="n">${it.g} ${portionUnit(it.p)}${unitApprox(it.p,it.g)?` <span style="color:#52514e">(${unitApprox(it.p,it.g)})</span>`:''}</td><td class="n">${it.p.dish?'≈':''}${fmt(it.g*it.p.k/100)}</td></tr>`;
@@ -2126,7 +2181,8 @@ function buildPrintView(){
     if(!items.length) return '';
     return `<div class="shopcat"><b>${CATS[c].name}</b>` + items.map(x=>{
       const u = unitApprox(x.p, x.g, true);
-      return `<div><span>${esc(x.p.n)}${x.p.ml?' (напій)':x.p.dry?' (суха вага)':x.p.raw?' (сира вага)':''}</span><span>${
+      const label = window.nutriProductName ? nutriProductName(x.p) : x.p.n;
+      return `<div><span>${escHtml(label)}${x.p.ml?' (напій)':x.p.dry?' (суха вага)':x.p.raw?' (сира вага)':''}</span><span>${
         x.p.ml
           ? (x.g>=1000 ? (x.g/1000).toFixed(1).replace('.',',')+' л' : Math.round(x.g)+' мл')
           : (x.g>=1000 ? (x.g/1000).toFixed(1).replace('.',',')+' кг' : Math.round(x.g)+' г')}${
@@ -2136,11 +2192,11 @@ function buildPrintView(){
 
   /* додаток: рецепти страв, що трапляються в тижні */
   const used = new Map();
-  for(const [id] of agg){ const p = prodById(id); if(p && p.rc) used.set(p.n, p.rc); }
+  for(const [id] of agg){ const p = prodById(id); if(p && p.rc) used.set(window.nutriProductName?nutriProductName(p):p.n, p.rc); }
   if(used.size){
     html += `<h3>Як готувати страви з меню</h3><div class="rccols">` +
       [...used.entries()].map(([n,rc])=>
-        `<div class="rc"><b>${esc(n)}</b>${esc(rc)}</div>`).join('') + `</div>`;
+        `<div class="rc"><b>${escHtml(n)}</b>${escHtml(rc)}</div>`).join('') + `</div>`;
   }
 
   html += `<div class="foot">
@@ -2193,6 +2249,7 @@ function syncFormFromState(){
   byId('fWaist').value = pr.waist || '';
   byId('fMuscular').checked = !!pr.muscular;
   byId('fDiet').value = pr.diet || 'omnivore';
+  if(byId('npDiet')) byId('npDiet').value = pr.diet || 'omnivore';
   for(const el of byId('healthScreen').querySelectorAll('[data-health]'))
     el.checked = !!(pr.health && pr.health[el.dataset.health]);
   byId('proNote').value = state.note || '';
@@ -2280,6 +2337,33 @@ async function packStateToUrl(forClient){
   const b64 = btoa(bin).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   return `${location.origin}${location.pathname}#p=${mode}${b64}`;
 }
+async function decompressWithLimit(bytes, maxBytes=2000000){
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  try{
+    while(true){
+      const {done, value} = await reader.read();
+      if(done) break;
+      total += value.byteLength;
+      if(total > maxBytes){
+        await reader.cancel().catch(()=>{});
+        throw new Error('Завеликий payload');
+      }
+      chunks.push(value);
+    }
+  }finally{
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for(const chunk of chunks){
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(out);
+}
 async function unpackStateFromHash(){
   const m = location.hash.match(/^#p=([cr])([A-Za-z0-9_-]+)$/);
   if(!m || m[2].length>200000) return false;
@@ -2287,11 +2371,11 @@ async function unpackStateFromHash(){
     const bin = atob(m[2].replaceAll('-','+').replaceAll('_','/'));
     const bytes = Uint8Array.from(bin, ch=>ch.charCodeAt(0));
     let json;
-    if(m[1]==='c'){
-      const buf = await new Response(new Blob([bytes]).stream()
-        .pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
-      json = new TextDecoder().decode(buf);
-    } else json = new TextDecoder().decode(bytes);
+    if(m[1]==='c') json = await decompressWithLimit(bytes, 2000000);
+    else {
+      if(bytes.byteLength>2000000) throw new Error('Завеликий payload');
+      json = new TextDecoder().decode(bytes);
+    }
     if(json.length>2000000) throw new Error('Завеликий payload');
     applyPortableState(JSON.parse(json),{compact:true,fromLink:true});
     history.replaceState(null,'',location.pathname+location.search);
@@ -2352,6 +2436,7 @@ byId('fGoal').addEventListener('click', e=>{
 });
 function bindRange(id, outId, key, suffix){
   byId(id).addEventListener('input', e=>{
+    if(state.ui && state.ui.locked) return;
     state.settings[key] = +e.target.value;
     byId(outId).textContent = e.target.value + (suffix||'');
     renderAll();
@@ -2359,6 +2444,7 @@ function bindRange(id, outId, key, suffix){
 }
 function bindRateRange(id, outId, key){
   byId(id).addEventListener('input', e=>{
+    if(state.ui && state.ui.locked) return;
     state.settings[key] = +e.target.value;
     byId(outId).textContent = numR(+e.target.value);
     renderAll();
@@ -2368,22 +2454,26 @@ bindRateRange('sLossRate','sLossRateOut','lossRate');
 bindRateRange('sGainRate','sGainRateOut','gainRate');
 bindRange('sProtein','sProteinOut','proteinPerKg','');
 bindRange('sFatPct','sFatPctOut','fatPct','%');
-bindSeg('sMeals', v=>{ state.settings.meals = +v; state.settings.times = [];
+bindSeg('sMeals', v=>{ if(state.ui && state.ui.locked) return; state.settings.meals = +v; state.settings.times = [];
   safeGenWeek(); syncFormFromState(); renderAll(); });
 byId('sWeekMode').addEventListener('change', e=>{
+  if(state.ui && state.ui.locked) return;
   state.settings.weekMode = e.target.value;
   byId('weekModeHint').textContent = (WEEK_MODES[e.target.value]||WEEK_MODES.rot3).h;
   safeGenWeek(); renderAll();
 });
 byId('sFoodVolume').addEventListener('change', e=>{
+  if(state.ui && state.ui.locked) return;
   state.settings.foodVolume = e.target.value==='compact' ? 'compact' : 'normal';
   safeGenWeek(); renderAll();
 });
 byId('sSodiumContext').addEventListener('change',e=>{
+  if(state.ui && state.ui.locked) return;
   state.settings.sodiumContext=e.target.value==='highSweat'?'highSweat':'standard';
   renderSodiumContextHint(); renderDay(); saveLocal();
 });
 byId('timeRow').addEventListener('input', e=>{
+  if(state.ui && state.ui.locked) return;
   const el = e.target.closest('.tInp'); if(!el) return;
   const i = +el.dataset.i, v = sanitizeTime(el.value);
   state.settings.times = sanitizeTimes(state.settings.times);
@@ -2391,12 +2481,14 @@ byId('timeRow').addEventListener('input', e=>{
   renderDay(); saveLocal();
 });
 byId('sSweet').addEventListener('input', e=>{
+  if(state.ui && state.ui.locked) return;
   state.settings.sweetPct = +e.target.value;
   byId('sSweetOut').textContent = state.settings.sweetPct ? state.settings.sweetPct+'%' : 'вимк.';
   syncSweetSlot();          /* меню не перегенеровується — слот лише додається/зникає */
   renderTimeRow(); renderAll();
 });
 byId('btnResetPersonal').addEventListener('click', ()=>{
+  if(state.ui && state.ui.locked) return;
   Object.assign(state.settings, {
     lossRate:0.35, gainRate:0.2, meals:4, sweetPct:10, weekMode:'rot3', foodVolume:'normal', times:[]
   });
@@ -2437,7 +2529,9 @@ byId('btnGenDay').addEventListener('click', ()=>{
   if(reason){ alert(reason); renderAll(); return; }
   clearAutoFitMsg();
   state.days[state.activeDay] = genDay(state.activeDay,
-    state.activeDay>0 ? state.days[state.activeDay-1] : null);
+    state.activeDay>0 ? state.days[state.activeDay-1] : null,
+    weeklyUsageExcluding(state.activeDay));
+  enforceWeeklyProductLimits();
   renderDay(); renderShop();
 });
 byId('btnAutoFit').addEventListener('click', autoFitSimpleDay);
@@ -2445,6 +2539,7 @@ byId('btnCopyDay').addEventListener('click', ()=>{
   clearAutoFitMsg();
   const src = state.days[state.activeDay];
   state.days = state.days.map(()=> src.map(meal=>meal.map(c=>({...c}))));
+  enforceWeeklyProductLimits();
   renderDay(); renderShop();
 });
 
@@ -2750,10 +2845,7 @@ byId('mealsWrap').addEventListener('change', e=>{
   const mi = +el.dataset.m, ci = +el.dataset.c;
   if(isNaN(mi) || isNaN(ci)) return;
   const comp = state.days[state.activeDay][mi][ci];
-  if(el.classList.contains('selProd')){
-    clearAutoFitMsg();
-    comp.prodId = el.value; comp.customG = null;
-  } else if(el.classList.contains('inpG')){
+  if(el.classList.contains('inpG')){
     clearTimeout(gramInputTimer);
     setManualGram(el, true);
   }
@@ -2828,15 +2920,38 @@ byId('fileInput').addEventListener('change', e=>{
   if(e.target.files[0]) loadFromFile(e.target.files[0]);
   e.target.value='';
 });
+const copyShopBtn = byId('btnCopyShop');
+if(copyShopBtn) copyShopBtn.addEventListener('click', async ()=>{
+  const text = shoppingListText();
+  if(!text) return;
+  try{
+    await navigator.clipboard.writeText(text);
+    const prev = copyShopBtn.textContent;
+    copyShopBtn.textContent = window.nutriT ? nutriT('✓ Список скопійовано','✓ Shopping list copied') : '✓ Список скопійовано';
+    setTimeout(()=>{ copyShopBtn.textContent = prev; }, 2400);
+  }catch(e){
+    prompt(window.nutriT ? nutriT('Скопіюйте список покупок:','Copy the shopping list:') : 'Скопіюйте список покупок:', text);
+  }
+});
 byId('btnAddProd').addEventListener('click', ()=>{
   const n = byId('npName').value.trim();
   const k = +byId('npK').value, p = +byId('npP').value||0,
         f = +byId('npF').value||0, c = +byId('npC').value||0;
+  const fbRaw = byId('npFib') ? byId('npFib').value.trim() : '';
+  const dietVal = byId('npDiet') ? byId('npDiet').value : (state.profile.diet || 'omnivore');
+  const unitVal = byId('npUnit') ? byId('npUnit').value : 'g';
   if(!n || !k){ alert('Вкажіть назву та калорійність.'); return; }
-  const added = addCustomProduct({ i:'u'+Date.now(), c:byId('npCat').value, n, k, p, f, cb:c, custom:1 });
+  const payload = { i:'u'+Date.now(), c:byId('npCat').value, n, k, p, f, cb:c, diet:dietVal, custom:1 };
+  if(fbRaw!=='') payload.fb = +fbRaw;
+  if(unitVal==='dry') payload.dry = 1;
+  else if(unitVal==='raw') payload.raw = 1;
+  else if(unitVal==='ml') payload.ml = 1;
+  const added = addCustomProduct(payload);
   if(!added){ alert('Перевірте назву та калорійність продукту.'); return; }
   byId('npName').value=''; byId('npK').value=''; byId('npP').value='';
   byId('npF').value=''; byId('npC').value='';
+  if(byId('npFib')) byId('npFib').value='';
+  if(byId('npUnit')) byId('npUnit').value='g';
   renderDay();
   alert(`Продукт «${added.n}» додано. Тепер він доступний у списках своєї категорії.`);
 });
@@ -2944,7 +3059,6 @@ renderAll();
 if(invalidLink) showStorageStatus('Не вдалося відкрити програму. Перевірте адресу або попросіть спеціаліста створити нове посилання.',true);
 if(fromLink){
   showStorageStatus('Програму відкрито з посилання без перезапису локального профілю. Щоб зберегти її на цьому пристрої, натисніть відповідну кнопку нижче.');
-  setTimeout(()=>alert('Програму відкрито з посилання. Вона не перезаписала локальну копію на цьому пристрої.'),300);
 }
 })();
 /* дата за замовчуванням — сьогодні (локальний час) */
